@@ -14,16 +14,20 @@ mod tests {
         std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set in .env"))
     }
 
-    fn test_proxy() -> Proxy {
-        let proxy = Proxy::new(env_var("PROXY_ADDR"));
+    fn optional_proxy() -> Option<Proxy> {
+        let addr = std::env::var("PROXY_ADDR").ok()?;
+        if addr.is_empty() {
+            return None;
+        }
+        let proxy = Proxy::new(addr);
         match (
             std::env::var("PROXY_USERNAME"),
             std::env::var("PROXY_PASSWORD"),
         ) {
             (Ok(username), Ok(password)) if !username.is_empty() && !password.is_empty() => {
-                proxy.with_auth(username, password)
+                Some(proxy.with_auth(username, password))
             }
-            _ => proxy,
+            _ => Some(proxy),
         }
     }
 
@@ -32,10 +36,11 @@ mod tests {
     async fn test_create_socket() -> Result<(), WsClientError> {
         dotenvy::dotenv().ok();
 
-        let mut socket = SocketBuilder::new(env_var("GEMINI_API_KEY"), env_var("GEMINI_MODEL"))
-            .with_proxy(test_proxy())
-            .connect()
-            .await?;
+        let mut builder = SocketBuilder::new(env_var("GEMINI_API_KEY"), env_var("GEMINI_MODEL"));
+        if let Some(proxy) = optional_proxy() {
+            builder = builder.with_proxy(proxy);
+        }
+        let mut socket = builder.connect().await?;
 
         socket.send_text("Hello").await?;
 

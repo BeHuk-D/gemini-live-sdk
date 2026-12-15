@@ -1,21 +1,21 @@
 # gemini-live-sdk
 
-Асинхронный Rust-клиент для Gemini Live API (`BidiGenerateContent`) поверх WebSocket.
+An asynchronous Rust client for the Gemini Live API (`BidiGenerateContent`) over WebSocket.
 
-Умеет:
+Features:
 
-- подключаться напрямую или через SOCKS5-прокси (с авторизацией и без);
-- отправлять текст, аудио (PCM16 16 кГц) и видео/JPEG-кадры;
-- принимать аудио, текст, транскрипции, usage-метаданные, события VAD и session resumption;
-- настраивать параметры модели: `generationConfig`, голос/язык, thinking, media resolution, транскрипцию, VAD, сжатие контекста;
-- писать отладочные логи протокола только при включённом `debug`-уровне.
+- direct connections or SOCKS5 proxy (with or without authentication);
+- sending text, audio (PCM16 16 kHz) and video/JPEG frames;
+- receiving audio, text, transcriptions, usage metadata, VAD events and session resumption updates;
+- configuring model parameters: `generationConfig`, voice/language, thinking, media resolution, transcription, VAD, context window compression;
+- protocol debug logging only when `debug` level is enabled.
 
-## Требования
+## Requirements
 
-- Rust с поддержкой edition 2024 (свежий stable).
-- Для примеров и живого теста — API-ключ Gemini и SOCKS5-прокси (см. `.env.example`).
+- Rust with edition 2024 support (recent stable).
+- For examples and the live test: a Gemini API key. A SOCKS5 proxy is optional (see `.env.example`).
 
-## Быстрый старт
+## Quick start
 
 ```toml
 [dependencies]
@@ -30,14 +30,14 @@ use gemini_live_sdk::socket::SocketBuilder;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut socket = SocketBuilder::new(api_key, "gemini-4-live")
-        .with_system_instruction("Отвечай кратко.")
+        .with_system_instruction("Answer concisely.")
         .with_temperature(0.7)
         .with_voice("Kore")
-        .with_language_code("ru-RU")
+        .with_language_code("en-US")
         .connect()
         .await?;
 
-    socket.send_turn("Привет!").await?;
+    socket.send_turn("Hello!").await?;
 
     loop {
         match socket.recv().await? {
@@ -57,9 +57,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`connect()` отправляет `setup`, дожидается `setupComplete` и только потом возвращает `Socket`.
+`connect()` sends `setup`, waits for `setupComplete`, and only then returns `Socket`.
 
-## Прокси
+## Proxy
 
 ```rust
 use gemini_live_sdk::proxy::Proxy;
@@ -71,18 +71,19 @@ let socket = SocketBuilder::new(api_key, model)
     .await?;
 ```
 
-Без авторизации достаточно `Proxy::new("host:port")`.
+Use `Proxy::new("host:port")` without authentication if the proxy does not require credentials.
+If `PROXY_ADDR` is not set (or empty), examples and the live test connect directly.
 
-## Отправка данных
+## Sending data
 
-### Текст
+### Text
 
-- `send_text("...")` — `realtimeInput.text`, стриминговый ввод.
-- `send_turn("...")` — `clientContent` с `turns` и `turnComplete: true`, явный ход.
+- `send_text("...")` — `realtimeInput.text`, streaming input.
+- `send_turn("...")` — `clientContent` with `turns` and `turnComplete: true`, an explicit turn.
 
-### Аудио
+### Audio
 
-Входной формат — PCM16, 16 кГц, моно, little-endian.
+Input format — PCM16, 16 kHz, mono, little-endian.
 
 ```rust
 socket.send_activity_start().await?;
@@ -90,29 +91,29 @@ socket.send_audio(pcm_bytes_chunk).await?;
 socket.send_activity_end().await?;
 ```
 
-Методы:
+Methods:
 
-- `send_audio(&[u8])` — кодирует PCM в base64 и отправляет;
-- `send_audio_base64(&str)` — если base64 уже готов;
-- `send_audio_stream_end()` — сигнал конца аудиопотока (`audioStreamEnd`);
-- `send_activity_start()` / `send_activity_end()` — ручное управление активностью;
-- `with_automatic_activity_detection_disabled()` — отключает серверный VAD, чтобы использовать `activityStart`/`activityEnd`.
+- `send_audio(&[u8])` — encodes PCM as base64 and sends it;
+- `send_audio_base64(&str)` — when base64 is already available;
+- `send_audio_stream_end()` — end-of-audio-stream signal (`audioStreamEnd`);
+- `send_activity_start()` / `send_activity_end()` — manual activity control;
+- `with_automatic_activity_detection_disabled()` — disables server-side VAD so `activityStart`/`activityEnd` can be used.
 
-При включённом автоматическом VAD сервер реагирует на речь. Короткий тон/тишина могут не распознаваться как активность — используйте речевой PCM.
+With automatic VAD enabled, the server reacts to speech. A short tone or silence may not be recognized as activity — use speech PCM.
 
-### Видео
+### Video
 
 ```rust
 socket.send_jpeg_frame(jpeg_bytes).await?;
 ```
 
-Методы:
+Methods:
 
-- `send_video(bytes, mime_type)` — сырые байты, например `image/jpeg` или `video/*`;
+- `send_video(bytes, mime_type)` — raw bytes, e.g. `image/jpeg` or `video/*`;
 - `send_video_base64(base64, mime_type)`;
-- `send_jpeg_frame(jpeg)` — сокращение для `image/jpeg`.
+- `send_jpeg_frame(jpeg)` — shortcut for `image/jpeg`.
 
-Чтобы кадры realtime-видео попали в текстовый ход, включите покрытие всего ввода:
+To include realtime video frames in a text turn, enable full-input turn coverage:
 
 ```rust
 use gemini_live_sdk::payloads::TurnCoverage;
@@ -124,9 +125,9 @@ let mut socket = SocketBuilder::new(api_key, model)
     .await?;
 ```
 
-## Приём данных
+## Receiving data
 
-`recv()` / `recv_timeout(duration)` возвращают `ServerMessage`:
+`recv()` / `recv_timeout(duration)` return `ServerMessage`:
 
 - `SetupComplete { .. }`
 - `ServerContent { server_content, usage_metadata }`
@@ -134,25 +135,25 @@ let mut socket = SocketBuilder::new(api_key, model)
 - `GoAway { go_away }`
 - `SessionResumptionUpdate { session_resumption_update }`
 - `VoiceActivity { voice_activity }`
-- `Unknown(serde_json::Value)` — всё, что пока не описано моделью
+- `Unknown(serde_json::Value)` — anything not yet modeled
 
-Удобные хелперы `ServerContentData`:
+Convenience helpers on `ServerContentData`:
 
-- `audio_chunks() -> Result<Vec<AudioChunk>, _>` — декодированные аудио-чанки (`mime_type`, `data`);
-- `audio_bytes() -> Result<Vec<u8>, _>` — склеенные байты аудио;
-- `text() -> String` — склеенный текст частей ответа;
+- `audio_chunks() -> Result<Vec<AudioChunk>, _>` — decoded audio chunks (`mime_type`, `data`);
+- `audio_bytes() -> Result<Vec<u8>, _>` — concatenated audio bytes;
+- `text() -> String` — concatenated text parts of the response;
 - `input_transcription()`, `output_transcription()`, `interim_input_transcription() -> Option<&str>`;
 - `is_turn_complete()`, `is_interrupted() -> bool`.
 
-У `ServerMessage`: `server_content()` и `is_turn_complete()`.
+On `ServerMessage`: `server_content()` and `is_turn_complete()`.
 
-У `VoiceActivity`: `is_start()`, `is_end()`.
+On `VoiceActivity`: `is_start()`, `is_end()`.
 
-У `InlineData`: `decode() -> Result<Vec<u8>, _>`.
+On `InlineData`: `decode() -> Result<Vec<u8>, _>`.
 
-## Настройка модели
+## Model configuration
 
-Все параметры собираются в `SetupMessage` (см. `src/payloads.rs`) и отправляются при `connect()`. Посмотреть итоговый JSON без подключения можно через `SocketBuilder::setup_message()`.
+All settings are assembled into `SetupMessage` (see `src/payloads.rs`) and sent on `connect()`. You can inspect the resulting JSON without connecting via `SocketBuilder::setup_message()`.
 
 ### Generation config
 
@@ -170,27 +171,26 @@ let builder = SocketBuilder::new(api_key, model)
     .with_frequency_penalty(0.2)
     .with_enable_affective_dialog(true)
     .with_voice("Kore")
-    .with_language_code("ru-RU")
+    .with_language_code("en-US")
     .with_media_resolution(MediaResolution::Medium);
 ```
 
-Полный доступ — `with_generation_config(GenerationConfig)`, `with_speech_config(SpeechConfig)`,
-`with_thinking_config(ThinkingConfig)`. Поддерживаются поля `temperature`, `topP`, `topK`,
+Full control — `with_generation_config(GenerationConfig)`, `with_speech_config(SpeechConfig)`,
+`with_thinking_config(ThinkingConfig)`. Supported fields: `temperature`, `topP`, `topK`,
 `maxOutputTokens`, `candidateCount`, `seed`, `presencePenalty`, `frequencyPenalty`,
 `speechConfig`, `thinkingConfig`, `mediaResolution`, `enableAffectiveDialog`,
 `responseModalities`.
 
-### Транскрипция
+### Transcription
 
-По умолчанию включена транскрипция аудио-ответа (`outputAudioTranscription: {}`). Её можно
-настроить или отключить:
+Output audio transcription is enabled by default (`outputAudioTranscription: {}`). It can be configured or disabled:
 
 ```rust
 use gemini_live_sdk::payloads::AudioTranscriptionConfig;
 
 let builder = builder
     .with_input_audio_transcription_config(AudioTranscriptionConfig {
-        language_codes: Some(vec!["ru-RU".to_string()]),
+        language_codes: Some(vec!["en-US".to_string()]),
         diarization: Some(true),
         ..Default::default()
     })
@@ -200,7 +200,7 @@ let builder = builder
     });
 ```
 
-Методы: `with_input_audio_transcription()`, `with_input_audio_transcription_config(...)`,
+Methods: `with_input_audio_transcription()`, `with_input_audio_transcription_config(...)`,
 `with_output_audio_transcription_config(...)`, `without_output_audio_transcription()`.
 
 ### Realtime input / VAD
@@ -222,103 +222,103 @@ let builder = builder
     .with_turn_coverage(TurnCoverage::TurnIncludesAllInput);
 ```
 
-Также доступны `with_realtime_input_config(...)`, `with_automatic_activity_detection_disabled()`.
+Also available: `with_realtime_input_config(...)`, `with_automatic_activity_detection_disabled()`.
 
-### Прочее
+### Other settings
 
-- `with_session_resumption(handle)` — продолжить сессию; новые handle приходят в `ServerMessage::SessionResumptionUpdate`.
+- `with_session_resumption(handle)` — resume a session; new handles arrive in `ServerMessage::SessionResumptionUpdate`.
 - `with_context_window_compression(ContextWindowCompressionConfig)` — `triggerTokens`, `slidingWindow.targetTokens`.
 - `with_proactivity(ProactivityConfig)` — `proactiveAudio`, `proactiveVideo`.
-- `with_response_timeout(Duration)` — таймаут ожидания сообщений и handshake (по умолчанию 10 секунд).
+- `with_response_timeout(Duration)` — timeout for waiting for messages and handshake (10 seconds by default).
 
-## Логирование
+## Logging
 
-Библиотека использует крейт `log` и target `gemini_live_sdk`. Логи пишутся на уровне `debug`:
+The library uses the `log` crate with target `gemini_live_sdk`. Logs are emitted at `debug` level:
 
-- подключение и выбранный прокси (без кредов);
-- отправленные и полученные JSON-фреймы (обрезаются до 512 символов);
-- Close-фреймы и таймауты.
+- connection and selected proxy (without credentials);
+- outgoing and incoming JSON frames (truncated to 512 characters);
+- close frames and timeouts.
 
-По умолчанию без логгера ничего не выводится. В примерах подключён `env_logger`, поэтому:
+Nothing is printed without a logger. Examples use `env_logger`, so:
 
 ```bash
-cargo run --example smoke -- "Привет"
-RUST_LOG=debug cargo run --example smoke -- "Привет"
-RUST_LOG=gemini_live_sdk=debug cargo run --example smoke -- "Привет"
+cargo run --example smoke -- "Hello"
+RUST_LOG=debug cargo run --example smoke -- "Hello"
+RUST_LOG=gemini_live_sdk=debug cargo run --example smoke -- "Hello"
 ```
 
-Первая команда показывает только результат, вторая — полный debug-лог (включая внутренние логи `tungstenite`), третья — только debug-логи SDK.
+The first command shows only the result, the second shows the full debug log (including `tungstenite` internals), and the third shows only SDK debug logs.
 
-В своём приложении подключите любой `log`-логгер, например `env_logger`.
+In your own application, attach any `log` logger, e.g. `env_logger`.
 
-## Переменные окружения
+## Environment variables
 
-Для примеров и живого теста. Шаблон — в `.env.example`.
+For examples and the live test. See `.env.example` for a template.
 
-| Переменная | Назначение |
+| Variable | Purpose |
 |---|---|
-| `GEMINI_API_KEY` | API-ключ Gemini |
-| `GEMINI_MODEL` | ID модели, например `gemini-4-live` |
-| `PROXY_ADDR` | SOCKS5-прокси `host:port` (обязателен для примеров/теста) |
-| `PROXY_USERNAME` | Логин прокси (опционально) |
-| `PROXY_PASSWORD` | Пароль прокси (опционально) |
+| `GEMINI_API_KEY` | Gemini API key |
+| `GEMINI_MODEL` | Model ID, e.g. `gemini-4-live` |
+| `PROXY_ADDR` | Optional SOCKS5 proxy `host:port`; if empty or unset, connect directly |
+| `PROXY_USERNAME` | Optional proxy username |
+| `PROXY_PASSWORD` | Optional proxy password |
 
-`.env` добавлен в `.gitignore`.
+`.env` is listed in `.gitignore`.
 
-## Примеры
+## Examples
 
-Запускаются через `cargo run --example <name>`:
+Run with `cargo run --example <name>`:
 
-- `smoke` — подключение, `realtimeInput.text`, вывод транскрипции/текста/аудио:
+- `smoke` — connect, `realtimeInput.text`, print transcription/text/audio:
   ```bash
-  cargo run --example smoke -- "Привет"
+  cargo run --example smoke -- "Hello"
   ```
-- `turn` — `clientContent`-ход, настройки temperature/голоса/языка, опциональный resume-handle:
+- `turn` — `clientContent` turn, temperature/voice/language settings, optional resume handle:
   ```bash
-  cargo run --example turn -- "Расскажи шутку"
-  cargo run --example turn -- "Продолжим" <resume_handle>
+  cargo run --example turn -- "Tell me a joke"
+  cargo run --example turn -- "Continue" <resume_handle>
   ```
-- `audio` — стриминг PCM16 16 кГц чанками, `activityStart`/`activityEnd`, декодирование ответного аудио в файл:
+- `audio` — stream PCM16 16 kHz chunks, `activityStart`/`activityEnd`, decode response audio to a file:
   ```bash
   cargo run --example audio
   cargo run --example audio -- input.pcm output.pcm
   ```
-  По умолчанию используется встроенный речевой сэмпл `examples/assets/hi.pcm`; ответ сохраняется в `response.pcm`.
-- `video` — отправка JPEG-кадров и вопрос по изображению:
+  Uses the bundled speech sample `examples/assets/hi.pcm` by default; saves the response to `response.pcm`.
+- `video` — send JPEG frames and ask a question about the image:
   ```bash
   cargo run --example video
-  cargo run --example video -- frame.jpg "Что на картинке?"
+  cargo run --example video -- frame.jpg "What is in the picture?"
   ```
 
-## Ошибки
+## Errors
 
 `WsClientError`:
 
-- `Tls`, `WebSocket`, `Proxy`, `Io` — транспорт;
-- `Serialization` — ошибка JSON;
-- `Handshake` — соединение закрыто до `setupComplete`;
-- `UnknownResponse` — вместо `setupComplete` пришло другое сообщение;
-- `ConnectionClosed(Option<String>)` — сервер закрыл соединение, причина из Close-фрейма;
-- `Timeout` — превышен таймаут ожидания.
+- `Tls`, `WebSocket`, `Proxy`, `Io` — transport;
+- `Serialization` — JSON error;
+- `Handshake` — connection closed before `setupComplete`;
+- `UnknownResponse` — a different message arrived instead of `setupComplete`;
+- `ConnectionClosed(Option<String>)` — the server closed the connection, reason from the Close frame;
+- `Timeout` — waiting timed out.
 
-## Тесты
+## Tests
 
-Офлайн-тесты сериализации/десериализации и конфигурации:
+Offline serialization/deserialization and configuration tests:
 
 ```bash
 cargo test
 ```
 
-Живой тест (требует `.env` и прокси, помечен `#[ignore]`):
+Live test (requires `.env`, proxy is optional, marked `#[ignore]`):
 
 ```bash
 cargo test -- --ignored
 ```
 
-## Заметки по протоколу
+## Protocol notes
 
-- `ServerContent` может одновременно содержать `modelTurn`, транскрипции, `turnComplete`, `interrupted` и `usageMetadata`.
-- Аудио-ответ обычно приходит с `mimeType: "audio/pcm;rate=24000"`, входное аудио — `audio/pcm;rate=16000`.
-- Пустые `{}` и ещё не описанные события (например, `toolCall`) попадают в `ServerMessage::Unknown`.
-- Для видео в паре с текстовым ходом включайте `TurnCoverage::TurnIncludesAllInput`.
-- `usageMetadata` может прийти как отдельным сообщением, так и вместе с `serverContent`.
+- `ServerContent` may contain `modelTurn`, transcriptions, `turnComplete`, `interrupted` and `usageMetadata` at the same time.
+- Response audio usually arrives with `mimeType: "audio/pcm;rate=24000"`, input audio is `audio/pcm;rate=16000`.
+- Empty `{}` messages and not-yet-modeled events (e.g. `toolCall`) end up in `ServerMessage::Unknown`.
+- For video combined with a text turn, enable `TurnCoverage::TurnIncludesAllInput`.
+- `usageMetadata` may arrive as a separate message or together with `serverContent`.
