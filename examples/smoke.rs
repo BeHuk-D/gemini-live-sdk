@@ -1,35 +1,15 @@
+mod common;
+
 use gemini_live_sdk::models::ServerMessage;
-use gemini_live_sdk::proxy::Proxy;
-use gemini_live_sdk::socket::SocketBuilder;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    dotenvy::dotenv().ok();
-
-    let api_key = std::env::var("GEMINI_API_KEY")?;
-    let model = std::env::var("GEMINI_MODEL")?;
     let prompt = std::env::args().nth(1).unwrap_or_else(|| "Hello".to_string());
 
-    let mut builder = SocketBuilder::new(api_key, model)
-        .with_system_instruction("You are a concise and helpful assistant.");
-
-    if let Ok(addr) = std::env::var("PROXY_ADDR")
-        && !addr.is_empty()
-    {
-        let mut proxy = Proxy::new(addr);
-        if let (Ok(username), Ok(password)) = (
-            std::env::var("PROXY_USERNAME"),
-            std::env::var("PROXY_PASSWORD"),
-        ) && !username.is_empty()
-            && !password.is_empty()
-        {
-            proxy = proxy.with_auth(username, password);
-        }
-        builder = builder.with_proxy(proxy);
-    }
-
-    println!("Connecting...");
-    let mut socket = builder.connect().await?;
+    let mut socket = common::builder()?
+        .with_system_instruction("You are a concise and helpful assistant.")
+        .connect()
+        .await?;
     println!("Setup complete");
 
     socket.send_text(prompt.clone()).await?;
@@ -40,7 +20,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ServerMessage::SetupComplete { .. } => {
                 println!("Setup complete");
             }
-            ServerMessage::ServerContent { server_content } => {
+            ServerMessage::ServerContent {
+                server_content,
+                usage_metadata,
+            } => {
+                if let Some(transcription) = server_content.input_transcription {
+                    println!("Input transcription: {}", transcription.text);
+                }
                 if let Some(transcription) = server_content.output_transcription {
                     println!("Transcription: {}", transcription.text);
                 }
@@ -59,11 +45,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if server_content.interrupted == Some(true) {
                     println!("Interrupted");
                 }
-
+                if let Some(usage) = usage_metadata {
+                    println!("Usage: {usage:?}");
+                }
                 if server_content.turn_complete == Some(true) {
                     println!("Turn complete");
                     break;
                 }
+            }
+            ServerMessage::UsageMetadata { usage_metadata } => {
+                println!("Usage: {usage_metadata:?}");
+            }
+            ServerMessage::GoAway { go_away } => {
+                println!("Go away: {go_away:?}");
+            }
+            ServerMessage::SessionResumptionUpdate {
+                session_resumption_update,
+            } => {
+                println!("Session resumption: {session_resumption_update:?}");
             }
             ServerMessage::Unknown(raw) => {
                 println!("Other message: {raw}");

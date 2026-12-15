@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+base64 = "0.22"
 futures-util = "0.3.34"
 native-tls = "0.2.18"
 serde = { version = "1.0.230", features = ["derive"] }

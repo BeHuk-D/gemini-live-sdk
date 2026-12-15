@@ -42,7 +42,7 @@ mod tests {
 
         loop {
             match socket.await_msg().await? {
-                ServerMessage::ServerContent { server_content }
+                ServerMessage::ServerContent { server_content, .. }
                     if server_content.turn_complete == Some(true) =>
                 {
                     break;

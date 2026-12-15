@@ -1,6 +1,7 @@
 use std::time::Duration;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
+use serde::Serialize;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_socks::tcp::Socks5Stream;
@@ -10,8 +11,8 @@ use tokio_util::either::Either;
 use crate::error::WsClientError;
 use crate::models::ServerMessage;
 use crate::payloads::{
-    EmptyObject, GenerationConfig, Part, RealtimeInputMessage, SetupConfig, SetupMessage,
-    SystemInstruction,
+    ClientContentMessage, EmptyObject, GenerationConfig, Part, RealtimeInputMessage,
+    SessionResumptionConfig, SetupConfig, SetupMessage, SystemInstruction,
 };
 use crate::proxy::Proxy;
 
@@ -25,6 +26,8 @@ pub struct SocketBuilder {
     model: String,
     proxy: Option<Proxy>,
     system_instruction: Option<SystemInstruction>,
+    input_audio_transcription: bool,
+    session_resumption: Option<String>,
 }
 
 pub struct Socket {
@@ -44,11 +47,46 @@ fn parse_frame(msg: Message) -> Result<Option<ServerMessage>, WsClientError> {
 }
 
 impl Socket {
-    pub async fn send_text(&mut self, text: impl Into<String>) -> Result<(), WsClientError> {
-        let payload = RealtimeInputMessage::text(text);
-        let json_text = serde_json::to_string(&payload)?;
+    async fn send_json<T: Serialize>(&mut self, payload: &T) -> Result<(), WsClientError> {
+        let json_text = serde_json::to_string(payload)?;
         self.write.send(Message::Text(json_text.into())).await?;
         Ok(())
+    }
+
+    pub async fn send_text(&mut self, text: impl Into<String>) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::text(text)).await
+    }
+
+    pub async fn send_turn(&mut self, text: impl Into<String>) -> Result<(), WsClientError> {
+        self.send_json(&ClientContentMessage::text(text)).await
+    }
+
+    pub async fn send_audio(&mut self, base64_data: impl Into<String>) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::audio(base64_data)).await
+    }
+
+    pub async fn send_audio_bytes(&mut self, pcm: impl AsRef<[u8]>) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::audio_bytes(pcm)).await
+    }
+
+    pub async fn send_audio_stream_end(&mut self) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::audio_stream_end()).await
+    }
+
+    pub async fn send_video(
+        &mut self,
+        base64_data: impl Into<String>,
+        mime_type: impl Into<String>,
+    ) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::video(base64_data, mime_type)).await
+    }
+
+    pub async fn send_video_bytes(
+        &mut self,
+        bytes: impl AsRef<[u8]>,
+        mime_type: impl Into<String>,
+    ) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::video_bytes(bytes, mime_type)).await
     }
 
     pub async fn await_msg(&mut self) -> Result<ServerMessage, WsClientError> {
@@ -80,6 +118,8 @@ impl SocketBuilder {
             model: formatted_model,
             proxy: None,
             system_instruction: None,
+            input_audio_transcription: false,
+            session_resumption: None,
         }
     }
 
@@ -92,6 +132,16 @@ impl SocketBuilder {
         self.system_instruction = Some(SystemInstruction {
             parts: vec![Part { text: text.into() }],
         });
+        self
+    }
+
+    pub fn with_input_audio_transcription(mut self) -> Self {
+        self.input_audio_transcription = true;
+        self
+    }
+
+    pub fn with_session_resumption(mut self, handle: impl Into<String>) -> Self {
+        self.session_resumption = Some(handle.into());
         self
     }
 
@@ -138,7 +188,16 @@ impl SocketBuilder {
                     response_modalities: vec!["AUDIO".to_string()],
                 },
                 output_audio_transcription: EmptyObject {},
+                input_audio_transcription: self
+                    .input_audio_transcription
+                    .then_some(EmptyObject {}),
                 system_instruction: self.system_instruction.clone(),
+                session_resumption: self
+                    .session_resumption
+                    .as_ref()
+                    .map(|handle| SessionResumptionConfig {
+                        handle: handle.clone(),
+                    }),
             },
         };
 
