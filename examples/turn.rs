@@ -24,36 +24,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Sent turn: {prompt}");
 
     loop {
-        match socket.await_msg().await? {
+        match socket.recv().await? {
             ServerMessage::ServerContent {
                 server_content,
                 usage_metadata,
             } => {
-                if let Some(transcription) = server_content.input_transcription {
-                    println!("Input transcription: {}", transcription.text);
+                if let Some(text) = server_content.input_transcription() {
+                    println!("Input transcription: {text}");
                 }
-                if let Some(transcription) = server_content.output_transcription {
-                    println!("Transcription: {}", transcription.text);
-                }
-
-                if let Some(turn) = server_content.model_turn {
-                    for part in turn.parts {
-                        if let Some(audio) = part.inline_data {
-                            println!("Audio chunk: {} base64 bytes", audio.data.len());
-                        }
-                        if let Some(text) = part.text {
-                            println!("Text: {text}");
-                        }
-                    }
+                if let Some(text) = server_content.output_transcription() {
+                    println!("Transcription: {text}");
                 }
 
-                if server_content.interrupted == Some(true) {
+                let text = server_content.text();
+                if !text.is_empty() {
+                    println!("Text: {text}");
+                }
+
+                for chunk in server_content.audio_chunks()? {
+                    println!("Audio chunk: {} bytes ({})", chunk.data.len(), chunk.mime_type);
+                }
+
+                if server_content.is_interrupted() {
                     println!("Interrupted");
                 }
                 if let Some(usage) = usage_metadata {
                     println!("Usage: {usage:?}");
                 }
-                if server_content.turn_complete == Some(true) {
+                if server_content.is_turn_complete() {
                     println!("Turn complete");
                     break;
                 }
@@ -71,6 +69,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             ServerMessage::GoAway { go_away } => {
                 println!("Go away: {go_away:?}");
+            }
+            ServerMessage::VoiceActivity { voice_activity } => {
+                println!("Voice activity: {:?}", voice_activity.activity_type);
             }
             ServerMessage::Unknown(raw) => {
                 println!("Other message: {raw}");

@@ -11,13 +11,13 @@ use tokio_util::either::Either;
 use crate::error::WsClientError;
 use crate::models::ServerMessage;
 use crate::payloads::{
-    AutomaticActivityDetection, ClientContentMessage, EmptyObject, GenerationConfig, Part,
-    RealtimeInputConfig, RealtimeInputMessage, SessionResumptionConfig, SetupConfig, SetupMessage,
-    SystemInstruction,
+    AutomaticActivityDetection, ClientContentMessage, EmptyObject, GenerationConfig,
+    IMAGE_JPEG_MIME, Part, RealtimeInputConfig, RealtimeInputMessage, SessionResumptionConfig,
+    SetupConfig, SetupMessage, SystemInstruction, TurnCoverage,
 };
 use crate::proxy::Proxy;
 
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
 type Transport = Either<Socks5Stream<TcpStream>, TcpStream>;
 type LiveWebSocket = WebSocketStream<MaybeTlsStream<Transport>>;
@@ -30,11 +30,14 @@ pub struct SocketBuilder {
     input_audio_transcription: bool,
     session_resumption: Option<String>,
     realtime_input_config: Option<RealtimeInputConfig>,
+    response_modalities: Vec<String>,
+    response_timeout: Duration,
 }
 
 pub struct Socket {
     write: SplitSink<LiveWebSocket, Message>,
     read: SplitStream<LiveWebSocket>,
+    timeout: Duration,
 }
 
 fn parse_frame(msg: Message) -> Result<Option<ServerMessage>, WsClientError> {
@@ -63,12 +66,15 @@ impl Socket {
         self.send_json(&ClientContentMessage::text(text)).await
     }
 
-    pub async fn send_audio(&mut self, base64_data: impl Into<String>) -> Result<(), WsClientError> {
-        self.send_json(&RealtimeInputMessage::audio(base64_data)).await
+    pub async fn send_audio(&mut self, pcm: impl AsRef<[u8]>) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::audio_bytes(pcm)).await
     }
 
-    pub async fn send_audio_bytes(&mut self, pcm: impl AsRef<[u8]>) -> Result<(), WsClientError> {
-        self.send_json(&RealtimeInputMessage::audio_bytes(pcm)).await
+    pub async fn send_audio_base64(
+        &mut self,
+        base64_data: impl Into<String>,
+    ) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::audio(base64_data)).await
     }
 
     pub async fn send_audio_stream_end(&mut self) -> Result<(), WsClientError> {
@@ -85,22 +91,33 @@ impl Socket {
 
     pub async fn send_video(
         &mut self,
-        base64_data: impl Into<String>,
-        mime_type: impl Into<String>,
-    ) -> Result<(), WsClientError> {
-        self.send_json(&RealtimeInputMessage::video(base64_data, mime_type)).await
-    }
-
-    pub async fn send_video_bytes(
-        &mut self,
         bytes: impl AsRef<[u8]>,
         mime_type: impl Into<String>,
     ) -> Result<(), WsClientError> {
         self.send_json(&RealtimeInputMessage::video_bytes(bytes, mime_type)).await
     }
 
-    pub async fn await_msg(&mut self) -> Result<ServerMessage, WsClientError> {
-        timeout(RESPONSE_TIMEOUT, async {
+    pub async fn send_video_base64(
+        &mut self,
+        base64_data: impl Into<String>,
+        mime_type: impl Into<String>,
+    ) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::video(base64_data, mime_type)).await
+    }
+
+    pub async fn send_jpeg_frame(&mut self, jpeg: impl AsRef<[u8]>) -> Result<(), WsClientError> {
+        self.send_video(jpeg, IMAGE_JPEG_MIME).await
+    }
+
+    pub async fn recv(&mut self) -> Result<ServerMessage, WsClientError> {
+        self.recv_timeout(self.timeout).await
+    }
+
+    pub async fn recv_timeout(
+        &mut self,
+        duration: Duration,
+    ) -> Result<ServerMessage, WsClientError> {
+        timeout(duration, async {
             while let Some(msg_result) = self.read.next().await {
                 let msg = msg_result?;
                 if let Some(parsed) = parse_frame(msg)? {
@@ -131,6 +148,8 @@ impl SocketBuilder {
             input_audio_transcription: false,
             session_resumption: None,
             realtime_input_config: None,
+            response_modalities: vec!["AUDIO".to_string()],
+            response_timeout: DEFAULT_TIMEOUT,
         }
     }
 
@@ -159,7 +178,29 @@ impl SocketBuilder {
     pub fn with_automatic_activity_detection_disabled(mut self) -> Self {
         self.realtime_input_config = Some(RealtimeInputConfig {
             automatic_activity_detection: Some(AutomaticActivityDetection { disabled: true }),
+            ..Default::default()
         });
+        self
+    }
+
+    pub fn with_turn_coverage(mut self, coverage: TurnCoverage) -> Self {
+        self.realtime_input_config
+            .get_or_insert_with(RealtimeInputConfig::default)
+            .turn_coverage = Some(coverage);
+        self
+    }
+
+    pub fn with_response_modalities<I, S>(mut self, modalities: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.response_modalities = modalities.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn with_response_timeout(mut self, duration: Duration) -> Self {
+        self.response_timeout = duration;
         self
     }
 
@@ -203,7 +244,7 @@ impl SocketBuilder {
             setup: SetupConfig {
                 model: self.model.clone(),
                 generation_config: GenerationConfig {
-                    response_modalities: vec!["AUDIO".to_string()],
+                    response_modalities: self.response_modalities.clone(),
                 },
                 output_audio_transcription: EmptyObject {},
                 input_audio_transcription: self
@@ -223,7 +264,7 @@ impl SocketBuilder {
         let json_text = serde_json::to_string(&payload)?;
         write.send(Message::Text(json_text.into())).await?;
 
-        timeout(RESPONSE_TIMEOUT, async {
+        timeout(self.response_timeout, async {
             while let Some(message) = read.next().await {
                 let msg = message?;
                 if let Some(parsed) = parse_frame(msg)? {
@@ -238,6 +279,10 @@ impl SocketBuilder {
         .await
         .map_err(|_| WsClientError::Timeout)??;
 
-        Ok(Socket { write, read })
+        Ok(Socket {
+            write,
+            read,
+            timeout: self.response_timeout,
+        })
     }
 }

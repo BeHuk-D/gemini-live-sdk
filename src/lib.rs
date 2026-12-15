@@ -7,7 +7,6 @@ pub mod models;
 #[cfg(test)]
 mod tests {
     use crate::error::WsClientError;
-    use crate::models::ServerMessage;
     use crate::proxy::Proxy;
     use crate::socket::SocketBuilder;
 
@@ -41,13 +40,8 @@ mod tests {
         socket.send_text("Hello").await?;
 
         loop {
-            match socket.await_msg().await? {
-                ServerMessage::ServerContent { server_content, .. }
-                    if server_content.turn_complete == Some(true) =>
-                {
-                    break;
-                }
-                _ => {}
+            if socket.recv().await?.is_turn_complete() {
+                break;
             }
         }
 

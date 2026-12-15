@@ -2,6 +2,9 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+pub const AUDIO_PCM_16K_MIME: &str = "audio/pcm;rate=16000";
+pub const IMAGE_JPEG_MIME: &str = "image/jpeg";
+
 // ПОДКЛЮЧЕНИЕ
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -30,6 +33,17 @@ pub struct SetupConfig {
 pub struct RealtimeInputConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automatic_activity_detection: Option<AutomaticActivityDetection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_coverage: Option<TurnCoverage>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum TurnCoverage {
+    TurnCoverageUnspecified,
+    TurnIncludesOnlyActivity,
+    TurnIncludesAllInput,
+    TurnIncludesAudioActivityAndAllVideo,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
@@ -138,7 +152,7 @@ impl RealtimeInputMessage {
             realtime_input: RealtimeInput {
                 audio: Some(MediaData {
                     data: base64_data.into(),
-                    mime_type: "audio/pcm;rate=16000".to_string(),
+                    mime_type: AUDIO_PCM_16K_MIME.to_string(),
                 }),
                 ..Default::default()
             },
@@ -312,6 +326,7 @@ mod tests {
         });
         config.realtime_input_config = Some(RealtimeInputConfig {
             automatic_activity_detection: Some(AutomaticActivityDetection { disabled: true }),
+            turn_coverage: Some(TurnCoverage::TurnIncludesAllInput),
         });
 
         let value = serde_json::to_value(SetupMessage { setup: config }).unwrap();
@@ -326,7 +341,10 @@ mod tests {
         );
         assert_eq!(
             value["setup"]["realtimeInputConfig"],
-            json!({"automaticActivityDetection": {"disabled": true}})
+            json!({
+                "automaticActivityDetection": {"disabled": true},
+                "turnCoverage": "TURN_INCLUDES_ALL_INPUT"
+            })
         );
     }
 }

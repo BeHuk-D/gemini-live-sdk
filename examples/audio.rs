@@ -31,7 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     socket.send_activity_start().await?;
     for chunk in input_pcm.chunks(CHUNK_BYTES) {
-        socket.send_audio_bytes(chunk).await?;
+        socket.send_audio(chunk).await?;
         tokio::time::sleep(CHUNK_DELAY).await;
     }
     socket.send_activity_end().await?;
@@ -41,38 +41,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut response_bytes = 0usize;
 
     loop {
-        match socket.await_msg().await? {
+        match socket.recv().await? {
             ServerMessage::ServerContent {
                 server_content,
                 usage_metadata,
             } => {
-                if let Some(transcription) = server_content.input_transcription {
-                    println!("Input transcription: {}", transcription.text);
+                if let Some(text) = server_content.input_transcription() {
+                    println!("Input transcription: {text}");
                 }
-                if let Some(transcription) = server_content.output_transcription {
-                    println!("Output transcription: {}", transcription.text);
-                }
-
-                if let Some(turn) = server_content.model_turn {
-                    for part in turn.parts {
-                        if let Some(audio) = part.inline_data {
-                            let decoded = audio.decode()?;
-                            output.write_all(&decoded)?;
-                            response_bytes += decoded.len();
-                        }
-                        if let Some(text) = part.text {
-                            println!("Text: {text}");
-                        }
-                    }
+                if let Some(text) = server_content.output_transcription() {
+                    println!("Output transcription: {text}");
                 }
 
-                if server_content.interrupted == Some(true) {
+                let text = server_content.text();
+                if !text.is_empty() {
+                    println!("Text: {text}");
+                }
+
+                for chunk in server_content.audio_chunks()? {
+                    output.write_all(&chunk.data)?;
+                    response_bytes += chunk.data.len();
+                }
+
+                if server_content.is_interrupted() {
                     println!("Interrupted");
                 }
                 if let Some(usage) = usage_metadata {
                     println!("Usage: {usage:?}");
                 }
-                if server_content.turn_complete == Some(true) {
+                if server_content.is_turn_complete() {
                     println!("Turn complete");
                     break;
                 }
@@ -87,6 +84,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 session_resumption_update,
             } => {
                 println!("Session resumption: {session_resumption_update:?}");
+            }
+            ServerMessage::VoiceActivity { voice_activity } => {
+                println!("Voice activity: {:?}", voice_activity.activity_type);
             }
             ServerMessage::Unknown(raw) => {
                 println!("Other message: {raw}");
