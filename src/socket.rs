@@ -11,8 +11,9 @@ use tokio_util::either::Either;
 use crate::error::WsClientError;
 use crate::models::ServerMessage;
 use crate::payloads::{
-    ClientContentMessage, EmptyObject, GenerationConfig, Part, RealtimeInputMessage,
-    SessionResumptionConfig, SetupConfig, SetupMessage, SystemInstruction,
+    AutomaticActivityDetection, ClientContentMessage, EmptyObject, GenerationConfig, Part,
+    RealtimeInputConfig, RealtimeInputMessage, SessionResumptionConfig, SetupConfig, SetupMessage,
+    SystemInstruction,
 };
 use crate::proxy::Proxy;
 
@@ -28,6 +29,7 @@ pub struct SocketBuilder {
     system_instruction: Option<SystemInstruction>,
     input_audio_transcription: bool,
     session_resumption: Option<String>,
+    realtime_input_config: Option<RealtimeInputConfig>,
 }
 
 pub struct Socket {
@@ -71,6 +73,14 @@ impl Socket {
 
     pub async fn send_audio_stream_end(&mut self) -> Result<(), WsClientError> {
         self.send_json(&RealtimeInputMessage::audio_stream_end()).await
+    }
+
+    pub async fn send_activity_start(&mut self) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::activity_start()).await
+    }
+
+    pub async fn send_activity_end(&mut self) -> Result<(), WsClientError> {
+        self.send_json(&RealtimeInputMessage::activity_end()).await
     }
 
     pub async fn send_video(
@@ -120,6 +130,7 @@ impl SocketBuilder {
             system_instruction: None,
             input_audio_transcription: false,
             session_resumption: None,
+            realtime_input_config: None,
         }
     }
 
@@ -142,6 +153,13 @@ impl SocketBuilder {
 
     pub fn with_session_resumption(mut self, handle: impl Into<String>) -> Self {
         self.session_resumption = Some(handle.into());
+        self
+    }
+
+    pub fn with_automatic_activity_detection_disabled(mut self) -> Self {
+        self.realtime_input_config = Some(RealtimeInputConfig {
+            automatic_activity_detection: Some(AutomaticActivityDetection { disabled: true }),
+        });
         self
     }
 
@@ -198,6 +216,7 @@ impl SocketBuilder {
                     .map(|handle| SessionResumptionConfig {
                         handle: handle.clone(),
                     }),
+                realtime_input_config: self.realtime_input_config.clone(),
             },
         };
 

@@ -21,6 +21,21 @@ pub struct SetupConfig {
     pub system_instruction: Option<SystemInstruction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_resumption: Option<SessionResumptionConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub realtime_input_config: Option<RealtimeInputConfig>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RealtimeInputConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic_activity_detection: Option<AutomaticActivityDetection>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomaticActivityDetection {
+    pub disabled: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -35,7 +50,7 @@ pub struct GenerationConfig {
     pub response_modalities: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug, PartialEq, Default)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 pub struct EmptyObject {}
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -67,6 +82,10 @@ pub struct RealtimeInput {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_stream_end: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity_start: Option<EmptyObject>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity_end: Option<EmptyObject>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -147,6 +166,24 @@ impl RealtimeInputMessage {
             },
         }
     }
+
+    pub fn activity_start() -> Self {
+        Self {
+            realtime_input: RealtimeInput {
+                activity_start: Some(EmptyObject {}),
+                ..Default::default()
+            },
+        }
+    }
+
+    pub fn activity_end() -> Self {
+        Self {
+            realtime_input: RealtimeInput {
+                activity_end: Some(EmptyObject {}),
+                ..Default::default()
+            },
+        }
+    }
 }
 
 impl ClientContentMessage {
@@ -178,6 +215,7 @@ mod tests {
             input_audio_transcription: None,
             system_instruction: None,
             session_resumption: None,
+            realtime_input_config: None,
         }
     }
 
@@ -221,6 +259,18 @@ mod tests {
     }
 
     #[test]
+    fn serializes_activity_markers() {
+        assert_eq!(
+            serde_json::to_value(RealtimeInputMessage::activity_start()).unwrap(),
+            json!({"realtimeInput": {"activityStart": {}}})
+        );
+        assert_eq!(
+            serde_json::to_value(RealtimeInputMessage::activity_end()).unwrap(),
+            json!({"realtimeInput": {"activityEnd": {}}})
+        );
+    }
+
+    #[test]
     fn serializes_client_content_turn() {
         let value = serde_json::to_value(ClientContentMessage::text("Hello")).unwrap();
         assert_eq!(
@@ -260,6 +310,9 @@ mod tests {
         config.session_resumption = Some(SessionResumptionConfig {
             handle: "abc".to_string(),
         });
+        config.realtime_input_config = Some(RealtimeInputConfig {
+            automatic_activity_detection: Some(AutomaticActivityDetection { disabled: true }),
+        });
 
         let value = serde_json::to_value(SetupMessage { setup: config }).unwrap();
         assert_eq!(value["setup"]["inputAudioTranscription"], json!({}));
@@ -270,6 +323,10 @@ mod tests {
         assert_eq!(
             value["setup"]["sessionResumption"],
             json!({"handle": "abc"})
+        );
+        assert_eq!(
+            value["setup"]["realtimeInputConfig"],
+            json!({"automaticActivityDetection": {"disabled": true}})
         );
     }
 }
