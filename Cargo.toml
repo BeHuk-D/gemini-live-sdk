@@ -2,6 +2,13 @@
 name = "gemini-live-sdk"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
+description = "Async Rust client for the Gemini Live API (BidiGenerateContent)"
+license = "MIT"
+repository = "https://github.com/BeHuk-D/gemini-live-sdk"
+readme = "README.md"
+keywords = ["gemini", "live-api", "websocket", "ai", "google"]
+categories = ["api-bindings", "asynchronous", "multimedia::audio"]
 
 [dependencies]
 base64 = "0.22"

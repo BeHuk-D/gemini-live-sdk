@@ -1,5 +1,8 @@
 # gemini-live-sdk
 
+[![Crates.io](https://img.shields.io/crates/v/gemini-live-sdk.svg)](https://crates.io/crates/gemini-live-sdk)
+[![Docs.rs](https://docs.rs/gemini-live-sdk/badge.svg)](https://docs.rs/gemini-live-sdk)
+
 An asynchronous Rust client for the Gemini Live API (`BidiGenerateContent`) over WebSocket.
 
 Features:
@@ -19,7 +22,7 @@ Features:
 
 ```toml
 [dependencies]
-gemini-live-sdk = { path = "../google-live-api-rs" }
+gemini-live-sdk = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
