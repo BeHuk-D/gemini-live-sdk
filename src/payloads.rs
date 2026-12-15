@@ -17,15 +17,163 @@ pub struct SetupMessage {
 pub struct SetupConfig {
     pub model: String,
     pub generation_config: GenerationConfig,
-    pub output_audio_transcription: EmptyObject,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub input_audio_transcription: Option<EmptyObject>,
+    pub output_audio_transcription: Option<AudioTranscriptionConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_audio_transcription: Option<AudioTranscriptionConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_instruction: Option<SystemInstruction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_resumption: Option<SessionResumptionConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub realtime_input_config: Option<RealtimeInputConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window_compression: Option<ContextWindowCompressionConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proactivity: Option<ProactivityConfig>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionResumptionConfig {
+    pub handle: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationConfig {
+    pub response_modalities: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate_count: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech_config: Option<SpeechConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_config: Option<ThinkingConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_resolution: Option<MediaResolution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable_affective_dialog: Option<bool>,
+}
+
+impl Default for GenerationConfig {
+    fn default() -> Self {
+        Self {
+            response_modalities: vec!["AUDIO".to_string()],
+            temperature: None,
+            top_p: None,
+            top_k: None,
+            max_output_tokens: None,
+            candidate_count: None,
+            seed: None,
+            presence_penalty: None,
+            frequency_penalty: None,
+            speech_config: None,
+            thinking_config: None,
+            media_resolution: None,
+            enable_affective_dialog: None,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_config: Option<VoiceConfig>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prebuilt_voice_config: Option<PrebuiltVoiceConfig>,
+}
+
+impl VoiceConfig {
+    pub fn prebuilt(voice_name: impl Into<String>) -> Self {
+        Self {
+            voice: None,
+            prebuilt_voice_config: Some(PrebuiltVoiceConfig {
+                voice_name: Some(voice_name.into()),
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PrebuiltVoiceConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_name: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ThinkingConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<ThinkingLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_budget: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_thoughts: Option<bool>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ThinkingLevel {
+    ThinkingLevelUnspecified,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub enum MediaResolution {
+    #[serde(rename = "MEDIA_RESOLUTION_UNSPECIFIED")]
+    Unspecified,
+    #[serde(rename = "MEDIA_RESOLUTION_LOW")]
+    Low,
+    #[serde(rename = "MEDIA_RESOLUTION_MEDIUM")]
+    Medium,
+    #[serde(rename = "MEDIA_RESOLUTION_HIGH")]
+    High,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioTranscriptionConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diarization: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language_codes: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_vocabulary: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adaptation_phrases: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word_timestamp: Option<bool>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
@@ -34,7 +182,47 @@ pub struct RealtimeInputConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automatic_activity_detection: Option<AutomaticActivityDetection>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity_handling: Option<ActivityHandling>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_coverage: Option<TurnCoverage>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomaticActivityDetection {
+    pub disabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_of_speech_sensitivity: Option<StartSensitivity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_of_speech_sensitivity: Option<EndSensitivity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefix_padding_ms: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub silence_duration_ms: Option<i32>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum StartSensitivity {
+    StartSensitivityUnspecified,
+    High,
+    Low,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum EndSensitivity {
+    EndSensitivityUnspecified,
+    High,
+    Low,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ActivityHandling {
+    ActivityHandlingUnspecified,
+    StartOfActivityInterrupts,
+    NoInterruption,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -48,20 +236,27 @@ pub enum TurnCoverage {
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct AutomaticActivityDetection {
-    pub disabled: bool,
+pub struct ContextWindowCompressionConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sliding_window: Option<SlidingWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_tokens: Option<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionResumptionConfig {
-    pub handle: String,
+pub struct SlidingWindow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_tokens: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct GenerationConfig {
-    pub response_modalities: Vec<String>,
+pub struct ProactivityConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proactive_audio: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proactive_video: Option<bool>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
@@ -219,17 +414,22 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn assert_f64(value: &serde_json::Value, expected: f64) {
+        let actual = value.as_f64().unwrap();
+        assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+    }
+
     fn setup_config() -> SetupConfig {
         SetupConfig {
             model: "models/test-live".to_string(),
-            generation_config: GenerationConfig {
-                response_modalities: vec!["AUDIO".to_string()],
-            },
-            output_audio_transcription: EmptyObject {},
+            generation_config: GenerationConfig::default(),
+            output_audio_transcription: Some(AudioTranscriptionConfig::default()),
             input_audio_transcription: None,
             system_instruction: None,
             session_resumption: None,
             realtime_input_config: None,
+            context_window_compression: None,
+            proactivity: None,
         }
     }
 
@@ -310,12 +510,75 @@ mod tests {
         assert!(value["setup"].get("systemInstruction").is_none());
         assert!(value["setup"].get("sessionResumption").is_none());
         assert!(value["setup"].get("inputAudioTranscription").is_none());
+        assert!(value["setup"].get("realtimeInputConfig").is_none());
+    }
+
+    #[test]
+    fn serializes_generation_config() {
+        let config = GenerationConfig {
+            response_modalities: vec!["AUDIO".to_string(), "TEXT".to_string()],
+            temperature: Some(0.7),
+            top_p: Some(0.9),
+            top_k: Some(40),
+            max_output_tokens: Some(1024),
+            candidate_count: Some(1),
+            seed: Some(42),
+            presence_penalty: Some(0.1),
+            frequency_penalty: Some(0.2),
+            speech_config: Some(SpeechConfig {
+                language_code: Some("ru-RU".to_string()),
+                voice_config: Some(VoiceConfig::prebuilt("Kore")),
+            }),
+            thinking_config: Some(ThinkingConfig {
+                thinking_level: Some(ThinkingLevel::High),
+                thinking_budget: Some(512),
+                include_thoughts: Some(true),
+            }),
+            media_resolution: Some(MediaResolution::Medium),
+            enable_affective_dialog: Some(true),
+        };
+
+        let value = serde_json::to_value(&config).unwrap();
+        assert_eq!(value["responseModalities"], json!(["AUDIO", "TEXT"]));
+        assert_f64(&value["temperature"], 0.7);
+        assert_f64(&value["topP"], 0.9);
+        assert_eq!(value["topK"], 40);
+        assert_eq!(value["maxOutputTokens"], 1024);
+        assert_eq!(value["candidateCount"], 1);
+        assert_eq!(value["seed"], 42);
+        assert_f64(&value["presencePenalty"], 0.1);
+        assert_f64(&value["frequencyPenalty"], 0.2);
+        assert_eq!(
+            value["speechConfig"],
+            json!({
+                "languageCode": "ru-RU",
+                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}
+            })
+        );
+        assert_eq!(
+            value["thinkingConfig"],
+            json!({
+                "thinkingLevel": "HIGH",
+                "thinkingBudget": 512,
+                "includeThoughts": true
+            })
+        );
+        assert_eq!(value["mediaResolution"], "MEDIA_RESOLUTION_MEDIUM");
+        assert_eq!(value["enableAffectiveDialog"], true);
     }
 
     #[test]
     fn serializes_optional_setup_fields() {
         let mut config = setup_config();
-        config.input_audio_transcription = Some(EmptyObject {});
+        config.input_audio_transcription = Some(AudioTranscriptionConfig {
+            language_codes: Some(vec!["ru-RU".to_string()]),
+            diarization: Some(true),
+            ..Default::default()
+        });
+        config.output_audio_transcription = Some(AudioTranscriptionConfig {
+            mode: Some("SMART".to_string()),
+            ..Default::default()
+        });
         config.system_instruction = Some(SystemInstruction {
             parts: vec![Part {
                 text: "Be concise".to_string(),
@@ -325,12 +588,36 @@ mod tests {
             handle: "abc".to_string(),
         });
         config.realtime_input_config = Some(RealtimeInputConfig {
-            automatic_activity_detection: Some(AutomaticActivityDetection { disabled: true }),
+            automatic_activity_detection: Some(AutomaticActivityDetection {
+                disabled: true,
+                start_of_speech_sensitivity: Some(StartSensitivity::High),
+                end_of_speech_sensitivity: Some(EndSensitivity::Low),
+                prefix_padding_ms: Some(100),
+                silence_duration_ms: Some(500),
+            }),
+            activity_handling: Some(ActivityHandling::StartOfActivityInterrupts),
             turn_coverage: Some(TurnCoverage::TurnIncludesAllInput),
+        });
+        config.context_window_compression = Some(ContextWindowCompressionConfig {
+            sliding_window: Some(SlidingWindow {
+                target_tokens: Some("4096".to_string()),
+            }),
+            trigger_tokens: Some("8192".to_string()),
+        });
+        config.proactivity = Some(ProactivityConfig {
+            proactive_audio: Some(true),
+            proactive_video: Some(false),
         });
 
         let value = serde_json::to_value(SetupMessage { setup: config }).unwrap();
-        assert_eq!(value["setup"]["inputAudioTranscription"], json!({}));
+        assert_eq!(
+            value["setup"]["inputAudioTranscription"],
+            json!({"languageCodes": ["ru-RU"], "diarization": true})
+        );
+        assert_eq!(
+            value["setup"]["outputAudioTranscription"],
+            json!({"mode": "SMART"})
+        );
         assert_eq!(
             value["setup"]["systemInstruction"],
             json!({"parts": [{"text": "Be concise"}]})
@@ -342,9 +629,24 @@ mod tests {
         assert_eq!(
             value["setup"]["realtimeInputConfig"],
             json!({
-                "automaticActivityDetection": {"disabled": true},
+                "automaticActivityDetection": {
+                    "disabled": true,
+                    "startOfSpeechSensitivity": "HIGH",
+                    "endOfSpeechSensitivity": "LOW",
+                    "prefixPaddingMs": 100,
+                    "silenceDurationMs": 500
+                },
+                "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
                 "turnCoverage": "TURN_INCLUDES_ALL_INPUT"
             })
+        );
+        assert_eq!(
+            value["setup"]["contextWindowCompression"],
+            json!({"slidingWindow": {"targetTokens": "4096"}, "triggerTokens": "8192"})
+        );
+        assert_eq!(
+            value["setup"]["proactivity"],
+            json!({"proactiveAudio": true, "proactiveVideo": false})
         );
     }
 }

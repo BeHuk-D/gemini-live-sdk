@@ -67,7 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     println!("Interrupted");
                 }
                 if let Some(usage) = usage_metadata {
-                    println!("Usage: {usage:?}");
+                    log::debug!("usage: {usage:?}");
                 }
                 if server_content.is_turn_complete() {
                     println!("Turn complete");
@@ -75,21 +75,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             ServerMessage::UsageMetadata { usage_metadata } => {
-                println!("Usage: {usage_metadata:?}");
+                log::debug!("usage: {usage_metadata:?}");
             }
             ServerMessage::GoAway { go_away } => {
-                println!("Go away: {go_away:?}");
+                log::debug!("go away: {go_away:?}");
             }
             ServerMessage::SessionResumptionUpdate {
                 session_resumption_update,
             } => {
-                println!("Session resumption: {session_resumption_update:?}");
+                log::debug!("session resumption: {session_resumption_update:?}");
             }
             ServerMessage::VoiceActivity { voice_activity } => {
-                println!("Voice activity: {:?}", voice_activity.activity_type);
+                log::debug!("voice activity: {:?}", voice_activity.activity_type);
             }
             ServerMessage::Unknown(raw) => {
-                println!("Other message: {raw}");
+                log::debug!("other message: {raw}");
             }
             ServerMessage::SetupComplete { .. } => {}
         }

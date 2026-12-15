@@ -12,6 +12,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = common::builder()?
         .with_system_instruction("You are a concise and helpful assistant.")
+        .with_temperature(0.7)
+        .with_voice("Kore")
+        .with_language_code("ru-RU")
         .with_input_audio_transcription();
     if let Some(handle) = resume_handle {
         builder = builder.with_session_resumption(handle);
@@ -42,14 +45,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
 
                 for chunk in server_content.audio_chunks()? {
-                    println!("Audio chunk: {} bytes ({})", chunk.data.len(), chunk.mime_type);
+                    log::debug!("audio chunk: {} bytes ({})", chunk.data.len(), chunk.mime_type);
                 }
 
                 if server_content.is_interrupted() {
                     println!("Interrupted");
                 }
                 if let Some(usage) = usage_metadata {
-                    println!("Usage: {usage:?}");
+                    log::debug!("usage: {usage:?}");
                 }
                 if server_content.is_turn_complete() {
                     println!("Turn complete");
@@ -65,16 +68,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("Resumable: {}", session_resumption_update.resumable);
             }
             ServerMessage::UsageMetadata { usage_metadata } => {
-                println!("Usage: {usage_metadata:?}");
+                log::debug!("usage: {usage_metadata:?}");
             }
             ServerMessage::GoAway { go_away } => {
-                println!("Go away: {go_away:?}");
+                log::debug!("go away: {go_away:?}");
             }
             ServerMessage::VoiceActivity { voice_activity } => {
-                println!("Voice activity: {:?}", voice_activity.activity_type);
+                log::debug!("voice activity: {:?}", voice_activity.activity_type);
             }
             ServerMessage::Unknown(raw) => {
-                println!("Other message: {raw}");
+                log::debug!("other message: {raw}");
             }
             ServerMessage::SetupComplete { .. } => {}
         }

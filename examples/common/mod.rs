@@ -1,8 +1,16 @@
 use gemini_live_sdk::proxy::Proxy;
 use gemini_live_sdk::socket::SocketBuilder;
 
+pub fn init_logging() {
+    let _ = env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info"),
+    )
+    .try_init();
+}
+
 pub fn builder() -> Result<SocketBuilder, Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
+    init_logging();
 
     let api_key = std::env::var("GEMINI_API_KEY")?;
     let model = std::env::var("GEMINI_MODEL")?;

@@ -1,6 +1,7 @@
 use std::time::Duration;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
+use log::debug;
 use serde::Serialize;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -11,13 +12,16 @@ use tokio_util::either::Either;
 use crate::error::WsClientError;
 use crate::models::ServerMessage;
 use crate::payloads::{
-    AutomaticActivityDetection, ClientContentMessage, EmptyObject, GenerationConfig,
-    IMAGE_JPEG_MIME, Part, RealtimeInputConfig, RealtimeInputMessage, SessionResumptionConfig,
-    SetupConfig, SetupMessage, SystemInstruction, TurnCoverage,
+    ActivityHandling, AudioTranscriptionConfig, AutomaticActivityDetection,
+    ClientContentMessage, ContextWindowCompressionConfig, GenerationConfig, IMAGE_JPEG_MIME,
+    MediaResolution, Part, ProactivityConfig, RealtimeInputConfig, RealtimeInputMessage,
+    SessionResumptionConfig, SetupConfig, SetupMessage, SpeechConfig, SystemInstruction,
+    ThinkingConfig, TurnCoverage, VoiceConfig,
 };
 use crate::proxy::Proxy;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+const LOG_PREVIEW_CHARS: usize = 512;
 
 type Transport = Either<Socks5Stream<TcpStream>, TcpStream>;
 type LiveWebSocket = WebSocketStream<MaybeTlsStream<Transport>>;
@@ -27,10 +31,13 @@ pub struct SocketBuilder {
     model: String,
     proxy: Option<Proxy>,
     system_instruction: Option<SystemInstruction>,
-    input_audio_transcription: bool,
+    generation_config: GenerationConfig,
+    output_audio_transcription: Option<AudioTranscriptionConfig>,
+    input_audio_transcription: Option<AudioTranscriptionConfig>,
     session_resumption: Option<String>,
     realtime_input_config: Option<RealtimeInputConfig>,
-    response_modalities: Vec<String>,
+    context_window_compression: Option<ContextWindowCompressionConfig>,
+    proactivity: Option<ProactivityConfig>,
     response_timeout: Duration,
 }
 
@@ -40,13 +47,36 @@ pub struct Socket {
     timeout: Duration,
 }
 
+fn log_frame(direction: &str, json: &str) {
+    let mut chars = json.chars();
+    let preview: String = chars.by_ref().take(LOG_PREVIEW_CHARS).collect();
+    if chars.next().is_some() {
+        debug!(
+            target: "gemini_live_sdk",
+            "{direction} ({} bytes): {preview}...",
+            json.len()
+        );
+    } else {
+        debug!(target: "gemini_live_sdk", "{direction}: {preview}");
+    }
+}
+
 fn parse_frame(msg: Message) -> Result<Option<ServerMessage>, WsClientError> {
     match msg {
-        Message::Binary(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-        Message::Text(text) => Ok(Some(serde_json::from_str(&text)?)),
-        Message::Close(frame) => Err(WsClientError::ConnectionClosed(
-            frame.map(|frame| frame.reason.to_string()),
-        )),
+        Message::Binary(bytes) => {
+            log_frame("<-", &String::from_utf8_lossy(&bytes));
+            Ok(Some(serde_json::from_slice(&bytes)?))
+        }
+        Message::Text(text) => {
+            log_frame("<-", &text);
+            Ok(Some(serde_json::from_str(&text)?))
+        }
+        Message::Close(frame) => {
+            debug!(target: "gemini_live_sdk", "<- close: {frame:?}");
+            Err(WsClientError::ConnectionClosed(
+                frame.map(|frame| frame.reason.to_string()),
+            ))
+        }
         _ => Ok(None),
     }
 }
@@ -54,6 +84,7 @@ fn parse_frame(msg: Message) -> Result<Option<ServerMessage>, WsClientError> {
 impl Socket {
     async fn send_json<T: Serialize>(&mut self, payload: &T) -> Result<(), WsClientError> {
         let json_text = serde_json::to_string(payload)?;
+        log_frame("->", &json_text);
         self.write.send(Message::Text(json_text.into())).await?;
         Ok(())
     }
@@ -127,7 +158,10 @@ impl Socket {
             Err(WsClientError::ConnectionClosed(None))
         })
         .await
-        .map_err(|_| WsClientError::Timeout)?
+        .map_err(|_| {
+            debug!(target: "gemini_live_sdk", "timeout after {duration:?}");
+            WsClientError::Timeout
+        })?
     }
 }
 
@@ -145,10 +179,13 @@ impl SocketBuilder {
             model: formatted_model,
             proxy: None,
             system_instruction: None,
-            input_audio_transcription: false,
+            generation_config: GenerationConfig::default(),
+            output_audio_transcription: Some(AudioTranscriptionConfig::default()),
+            input_audio_transcription: None,
             session_resumption: None,
             realtime_input_config: None,
-            response_modalities: vec!["AUDIO".to_string()],
+            context_window_compression: None,
+            proactivity: None,
             response_timeout: DEFAULT_TIMEOUT,
         }
     }
@@ -165,8 +202,108 @@ impl SocketBuilder {
         self
     }
 
+    pub fn with_generation_config(mut self, config: GenerationConfig) -> Self {
+        self.generation_config = config;
+        self
+    }
+
+    pub fn with_response_modalities<I, S>(mut self, modalities: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.generation_config.response_modalities = modalities.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn with_temperature(mut self, temperature: f32) -> Self {
+        self.generation_config.temperature = Some(temperature);
+        self
+    }
+
+    pub fn with_top_p(mut self, top_p: f32) -> Self {
+        self.generation_config.top_p = Some(top_p);
+        self
+    }
+
+    pub fn with_top_k(mut self, top_k: i32) -> Self {
+        self.generation_config.top_k = Some(top_k);
+        self
+    }
+
+    pub fn with_max_output_tokens(mut self, max_output_tokens: i32) -> Self {
+        self.generation_config.max_output_tokens = Some(max_output_tokens);
+        self
+    }
+
+    pub fn with_seed(mut self, seed: i32) -> Self {
+        self.generation_config.seed = Some(seed);
+        self
+    }
+
+    pub fn with_presence_penalty(mut self, penalty: f32) -> Self {
+        self.generation_config.presence_penalty = Some(penalty);
+        self
+    }
+
+    pub fn with_frequency_penalty(mut self, penalty: f32) -> Self {
+        self.generation_config.frequency_penalty = Some(penalty);
+        self
+    }
+
+    pub fn with_enable_affective_dialog(mut self, enabled: bool) -> Self {
+        self.generation_config.enable_affective_dialog = Some(enabled);
+        self
+    }
+
+    pub fn with_speech_config(mut self, config: SpeechConfig) -> Self {
+        self.generation_config.speech_config = Some(config);
+        self
+    }
+
+    pub fn with_voice(mut self, voice_name: impl Into<String>) -> Self {
+        self.generation_config
+            .speech_config
+            .get_or_insert_with(SpeechConfig::default)
+            .voice_config = Some(VoiceConfig::prebuilt(voice_name));
+        self
+    }
+
+    pub fn with_language_code(mut self, language_code: impl Into<String>) -> Self {
+        self.generation_config
+            .speech_config
+            .get_or_insert_with(SpeechConfig::default)
+            .language_code = Some(language_code.into());
+        self
+    }
+
+    pub fn with_thinking_config(mut self, config: ThinkingConfig) -> Self {
+        self.generation_config.thinking_config = Some(config);
+        self
+    }
+
+    pub fn with_media_resolution(mut self, resolution: MediaResolution) -> Self {
+        self.generation_config.media_resolution = Some(resolution);
+        self
+    }
+
+    pub fn with_output_audio_transcription_config(mut self, config: AudioTranscriptionConfig) -> Self {
+        self.output_audio_transcription = Some(config);
+        self
+    }
+
+    pub fn without_output_audio_transcription(mut self) -> Self {
+        self.output_audio_transcription = None;
+        self
+    }
+
     pub fn with_input_audio_transcription(mut self) -> Self {
-        self.input_audio_transcription = true;
+        self.input_audio_transcription = Some(AudioTranscriptionConfig::default());
+        self
+    }
+
+    pub fn with_input_audio_transcription_config(mut self, config: AudioTranscriptionConfig) -> Self {
+        self.input_audio_transcription = Some(config);
         self
     }
 
@@ -175,11 +312,32 @@ impl SocketBuilder {
         self
     }
 
+    pub fn with_realtime_input_config(mut self, config: RealtimeInputConfig) -> Self {
+        self.realtime_input_config = Some(config);
+        self
+    }
+
+    pub fn with_automatic_activity_detection(mut self, config: AutomaticActivityDetection) -> Self {
+        self.realtime_input_config
+            .get_or_insert_with(RealtimeInputConfig::default)
+            .automatic_activity_detection = Some(config);
+        self
+    }
+
     pub fn with_automatic_activity_detection_disabled(mut self) -> Self {
-        self.realtime_input_config = Some(RealtimeInputConfig {
-            automatic_activity_detection: Some(AutomaticActivityDetection { disabled: true }),
+        self.realtime_input_config
+            .get_or_insert_with(RealtimeInputConfig::default)
+            .automatic_activity_detection = Some(AutomaticActivityDetection {
+            disabled: true,
             ..Default::default()
         });
+        self
+    }
+
+    pub fn with_activity_handling(mut self, handling: ActivityHandling) -> Self {
+        self.realtime_input_config
+            .get_or_insert_with(RealtimeInputConfig::default)
+            .activity_handling = Some(handling);
         self
     }
 
@@ -190,12 +348,13 @@ impl SocketBuilder {
         self
     }
 
-    pub fn with_response_modalities<I, S>(mut self, modalities: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.response_modalities = modalities.into_iter().map(Into::into).collect();
+    pub fn with_context_window_compression(mut self, config: ContextWindowCompressionConfig) -> Self {
+        self.context_window_compression = Some(config);
+        self
+    }
+
+    pub fn with_proactivity(mut self, config: ProactivityConfig) -> Self {
+        self.proactivity = Some(config);
         self
     }
 
@@ -204,15 +363,39 @@ impl SocketBuilder {
         self
     }
 
+    pub fn setup_message(&self) -> SetupMessage {
+        SetupMessage {
+            setup: SetupConfig {
+                model: self.model.clone(),
+                generation_config: self.generation_config.clone(),
+                output_audio_transcription: self.output_audio_transcription.clone(),
+                input_audio_transcription: self.input_audio_transcription.clone(),
+                system_instruction: self.system_instruction.clone(),
+                session_resumption: self
+                    .session_resumption
+                    .as_ref()
+                    .map(|handle| SessionResumptionConfig {
+                        handle: handle.clone(),
+                    }),
+                realtime_input_config: self.realtime_input_config.clone(),
+                context_window_compression: self.context_window_compression.clone(),
+                proactivity: self.proactivity.clone(),
+            },
+        }
+    }
+
     pub async fn connect(&self) -> Result<Socket, WsClientError> {
         let url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
         let full_url = format!("{}?key={}", url, self.api_key);
+
+        debug!(target: "gemini_live_sdk", "connecting: model {}", self.model);
 
         let target_host = "generativelanguage.googleapis.com";
         let target_port = 443;
 
         let transport = match &self.proxy {
             Some(proxy) => {
+                debug!(target: "gemini_live_sdk", "using proxy {}", proxy.addr);
                 let socks_stream = match (&proxy.username, &proxy.password) {
                     (Some(username), Some(password)) => {
                         Socks5Stream::connect_with_password(
@@ -240,28 +423,9 @@ impl SocketBuilder {
         let (ws_stream, _) = client_async_tls(&full_url, transport).await?;
         let (mut write, mut read) = ws_stream.split();
 
-        let payload = SetupMessage {
-            setup: SetupConfig {
-                model: self.model.clone(),
-                generation_config: GenerationConfig {
-                    response_modalities: self.response_modalities.clone(),
-                },
-                output_audio_transcription: EmptyObject {},
-                input_audio_transcription: self
-                    .input_audio_transcription
-                    .then_some(EmptyObject {}),
-                system_instruction: self.system_instruction.clone(),
-                session_resumption: self
-                    .session_resumption
-                    .as_ref()
-                    .map(|handle| SessionResumptionConfig {
-                        handle: handle.clone(),
-                    }),
-                realtime_input_config: self.realtime_input_config.clone(),
-            },
-        };
-
+        let payload = self.setup_message();
         let json_text = serde_json::to_string(&payload)?;
+        log_frame("->", &json_text);
         write.send(Message::Text(json_text.into())).await?;
 
         timeout(self.response_timeout, async {
@@ -284,5 +448,127 @@ impl SocketBuilder {
             read,
             timeout: self.response_timeout,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::payloads::{SlidingWindow, ThinkingLevel};
+    use serde_json::json;
+
+    fn assert_f64(value: &serde_json::Value, expected: f64) {
+        let actual = value.as_f64().unwrap();
+        assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn default_setup_keeps_audio_output_transcription() {
+        let value = serde_json::to_value(SocketBuilder::new("key", "models/model").setup_message())
+            .unwrap();
+        assert_eq!(value["setup"]["model"], "models/model");
+        assert_eq!(value["setup"]["outputAudioTranscription"], json!({}));
+        assert_eq!(
+            value["setup"]["generationConfig"]["responseModalities"],
+            json!(["AUDIO"])
+        );
+    }
+
+    #[test]
+    fn setup_message_includes_configured_parameters() {
+        let builder = SocketBuilder::new("key", "gemini-test")
+            .with_system_instruction("Be brief")
+            .with_response_modalities(["AUDIO", "TEXT"])
+            .with_temperature(0.5)
+            .with_top_p(0.8)
+            .with_top_k(32)
+            .with_max_output_tokens(256)
+            .with_seed(7)
+            .with_presence_penalty(0.1)
+            .with_frequency_penalty(0.2)
+            .with_enable_affective_dialog(true)
+            .with_voice("Kore")
+            .with_language_code("ru-RU")
+            .with_thinking_config(ThinkingConfig {
+                thinking_level: Some(ThinkingLevel::Low),
+                thinking_budget: None,
+                include_thoughts: Some(true),
+            })
+            .with_media_resolution(MediaResolution::Low)
+            .with_input_audio_transcription_config(AudioTranscriptionConfig {
+                language_codes: Some(vec!["ru-RU".to_string()]),
+                ..Default::default()
+            })
+            .without_output_audio_transcription()
+            .with_turn_coverage(TurnCoverage::TurnIncludesAllInput)
+            .with_automatic_activity_detection_disabled()
+            .with_activity_handling(ActivityHandling::NoInterruption)
+            .with_context_window_compression(ContextWindowCompressionConfig {
+                sliding_window: Some(SlidingWindow {
+                    target_tokens: Some("1024".to_string()),
+                }),
+                trigger_tokens: Some("2048".to_string()),
+            })
+            .with_proactivity(ProactivityConfig {
+                proactive_audio: Some(true),
+                proactive_video: None,
+            });
+
+        let value = serde_json::to_value(builder.setup_message()).unwrap();
+        let setup = &value["setup"];
+        assert_eq!(setup["model"], "models/gemini-test");
+        assert_eq!(
+            setup["systemInstruction"],
+            json!({"parts": [{"text": "Be brief"}]})
+        );
+        assert_eq!(
+            setup["generationConfig"]["responseModalities"],
+            json!(["AUDIO", "TEXT"])
+        );
+        assert_f64(&setup["generationConfig"]["temperature"], 0.5);
+        assert_f64(&setup["generationConfig"]["topP"], 0.8);
+        assert_eq!(setup["generationConfig"]["topK"], 32);
+        assert_eq!(setup["generationConfig"]["maxOutputTokens"], 256);
+        assert_eq!(setup["generationConfig"]["seed"], 7);
+        assert_f64(&setup["generationConfig"]["presencePenalty"], 0.1);
+        assert_f64(&setup["generationConfig"]["frequencyPenalty"], 0.2);
+        assert_eq!(setup["generationConfig"]["enableAffectiveDialog"], true);
+        assert_eq!(
+            setup["generationConfig"]["speechConfig"],
+            json!({
+                "languageCode": "ru-RU",
+                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}
+            })
+        );
+        assert_eq!(
+            setup["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            "LOW"
+        );
+        assert_eq!(
+            setup["generationConfig"]["mediaResolution"],
+            "MEDIA_RESOLUTION_LOW"
+        );
+        assert_eq!(
+            setup["inputAudioTranscription"],
+            json!({"languageCodes": ["ru-RU"]})
+        );
+        assert!(setup.get("outputAudioTranscription").is_none());
+        assert_eq!(
+            setup["realtimeInputConfig"]["turnCoverage"],
+            "TURN_INCLUDES_ALL_INPUT"
+        );
+        assert_eq!(
+            setup["realtimeInputConfig"]["automaticActivityDetection"]["disabled"],
+            true
+        );
+        assert_eq!(
+            setup["realtimeInputConfig"]["activityHandling"],
+            "NO_INTERRUPTION"
+        );
+        assert_eq!(
+            setup["contextWindowCompression"],
+            json!({"slidingWindow": {"targetTokens": "1024"}, "triggerTokens": "2048"})
+        );
+        assert_eq!(setup["proactivity"], json!({"proactiveAudio": true}));
     }
 }
