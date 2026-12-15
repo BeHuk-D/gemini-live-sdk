@@ -6,22 +6,16 @@ pub fn builder() -> Result<SocketBuilder, Box<dyn std::error::Error>> {
 
     let api_key = std::env::var("GEMINI_API_KEY")?;
     let model = std::env::var("GEMINI_MODEL")?;
-    let mut builder = SocketBuilder::new(api_key, model);
+    let mut proxy = Proxy::new(std::env::var("PROXY_ADDR")?);
 
-    if let Ok(addr) = std::env::var("PROXY_ADDR")
-        && !addr.is_empty()
+    if let (Ok(username), Ok(password)) = (
+        std::env::var("PROXY_USERNAME"),
+        std::env::var("PROXY_PASSWORD"),
+    ) && !username.is_empty()
+        && !password.is_empty()
     {
-        let mut proxy = Proxy::new(addr);
-        if let (Ok(username), Ok(password)) = (
-            std::env::var("PROXY_USERNAME"),
-            std::env::var("PROXY_PASSWORD"),
-        ) && !username.is_empty()
-            && !password.is_empty()
-        {
-            proxy = proxy.with_auth(username, password);
-        }
-        builder = builder.with_proxy(proxy);
+        proxy = proxy.with_auth(username, password);
     }
 
-    Ok(builder)
+    Ok(SocketBuilder::new(api_key, model).with_proxy(proxy))
 }
