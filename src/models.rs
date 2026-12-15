@@ -50,3 +50,40 @@ pub struct InlineData {
 pub struct Transcription {
     pub text: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_setup_complete() {
+        let msg: ServerMessage = serde_json::from_str(r#"{"setupComplete":{}}"#).unwrap();
+        assert!(matches!(msg, ServerMessage::SetupComplete { .. }));
+    }
+
+    #[test]
+    fn parses_server_content() {
+        let msg: ServerMessage = serde_json::from_str(
+            r#"{"serverContent":{"turnComplete":true,"modelTurn":{"parts":[{"text":"hi","inlineData":{"mimeType":"audio/pcm","data":"AAAA"}}]},"outputTranscription":{"text":"yo"}}}"#,
+        )
+        .unwrap();
+
+        let ServerMessage::ServerContent { server_content } = msg else {
+            panic!("expected ServerContent");
+        };
+        assert_eq!(server_content.turn_complete, Some(true));
+        assert_eq!(server_content.output_transcription.unwrap().text, "yo");
+
+        let part = &server_content.model_turn.unwrap().parts[0];
+        assert_eq!(part.text.as_deref(), Some("hi"));
+        let inline_data = part.inline_data.as_ref().unwrap();
+        assert_eq!(inline_data.mime_type, "audio/pcm");
+        assert_eq!(inline_data.data, "AAAA");
+    }
+
+    #[test]
+    fn parses_unknown_message_as_fallback() {
+        let msg: ServerMessage = serde_json::from_str(r#"{"goAway":{"timeLeft":"5s"}}"#).unwrap();
+        assert!(matches!(msg, ServerMessage::Unknown(_)));
+    }
+}

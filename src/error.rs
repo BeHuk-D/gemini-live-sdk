@@ -10,14 +10,14 @@ pub enum WsClientError {
     Serialization(#[from] serde_json::Error),
     #[error("Proxy error: {0}")]
     Proxy(#[from] tokio_socks::Error),
-    #[error("(I/O): {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("Handshake error")]
     Handshake,
     #[error("Unknown response")]
-    UnknowResponse,
-    #[error("Connection closed")]
-    ConnectionClosed,
+    UnknownResponse,
+    #[error("Connection closed{}", .0.as_ref().map(|reason| format!(": {reason}")).unwrap_or_default())]
+    ConnectionClosed(Option<String>),
     #[error("Timeout while waiting for response")]
-    Timeout
+    Timeout,
 }

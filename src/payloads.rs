@@ -13,7 +13,8 @@ pub struct SetupConfig {
     pub model: String,
     pub generation_config: GenerationConfig,
     pub output_audio_transcription: EmptyObject,
-    pub system_instruction: SystemInstruction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_instruction: Option<SystemInstruction>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -25,12 +26,12 @@ pub struct GenerationConfig {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Default)]
 pub struct EmptyObject {}
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct SystemInstruction {
     pub parts: Vec<Part>,
 }
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Part {
     pub text: String,
 }
@@ -83,6 +84,59 @@ impl RealtimeInputMessage {
         Self {
             realtime_input: RealtimeInput::Text(text.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn serializes_text_input() {
+        let value = serde_json::to_value(RealtimeInputMessage::text("Hello")).unwrap();
+        assert_eq!(value, json!({"realtimeInput": {"text": "Hello"}}));
+    }
+
+    #[test]
+    fn serializes_audio_input() {
+        let value = serde_json::to_value(RealtimeInputMessage::audio("AAAA")).unwrap();
+        assert_eq!(
+            value,
+            json!({"realtimeInput": {"audio": {"data": "AAAA", "mimeType": "audio/pcm;rate=16000"}}})
+        );
+    }
+
+    #[test]
+    fn serializes_video_input() {
+        let value = serde_json::to_value(RealtimeInputMessage::video("BBBB", "image/jpeg")).unwrap();
+        assert_eq!(
+            value,
+            json!({"realtimeInput": {"video": {"data": "BBBB", "mimeType": "image/jpeg"}}})
+        );
+    }
+
+    #[test]
+    fn serializes_setup_message() {
+        let message = SetupMessage {
+            setup: SetupConfig {
+                model: "models/test-live".to_string(),
+                generation_config: GenerationConfig {
+                    response_modalities: vec!["AUDIO".to_string()],
+                },
+                output_audio_transcription: EmptyObject {},
+                system_instruction: None,
+            },
+        };
+
+        let value = serde_json::to_value(&message).unwrap();
+        assert_eq!(value["setup"]["model"], "models/test-live");
+        assert_eq!(
+            value["setup"]["generationConfig"]["responseModalities"],
+            json!(["AUDIO"])
+        );
+        assert_eq!(value["setup"]["outputAudioTranscription"], json!({}));
+        assert!(value["setup"].get("systemInstruction").is_none());
     }
 }
 

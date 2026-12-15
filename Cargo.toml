@@ -16,5 +16,5 @@ tokio-util = { version = "0.7.20", features = ["io"] }
 
 [dev-dependencies]
 # Фичи, нужные только для тестов
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1.54.2", features = ["rt", "macros"] }
 dotenvy = "0.15"

@@ -1,26 +1,46 @@
 use std::time::Duration;
-use futures_util::{SinkExt, StreamExt};
 use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_socks::tcp::Socks5Stream;
-use tokio_tungstenite::{client_async_tls, MaybeTlsStream, WebSocketStream};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{client_async_tls, MaybeTlsStream, WebSocketStream};
 use tokio_util::either::Either;
 use crate::error::WsClientError;
 use crate::models::ServerMessage;
-use crate::payloads::{EmptyObject, GenerationConfig, Part, RealtimeInput, RealtimeInputMessage, SetupConfig, SetupMessage, SystemInstruction};
+use crate::payloads::{
+    EmptyObject, GenerationConfig, Part, RealtimeInputMessage, SetupConfig, SetupMessage,
+    SystemInstruction,
+};
 use crate::proxy::Proxy;
+
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+
+type Transport = Either<Socks5Stream<TcpStream>, TcpStream>;
+type LiveWebSocket = WebSocketStream<MaybeTlsStream<Transport>>;
 
 pub struct SocketBuilder {
     api_key: String,
     model: String,
     proxy: Option<Proxy>,
+    system_instruction: Option<SystemInstruction>,
 }
 
 pub struct Socket {
-    pub write: SplitSink<WebSocketStream<MaybeTlsStream<Either<Socks5Stream<TcpStream>, TcpStream>>>, Message>,
-    pub read: SplitStream<WebSocketStream<MaybeTlsStream<Either<Socks5Stream<TcpStream>, TcpStream>>>>,
+    write: SplitSink<LiveWebSocket, Message>,
+    read: SplitStream<LiveWebSocket>,
+}
+
+fn parse_frame(msg: Message) -> Result<Option<ServerMessage>, WsClientError> {
+    match msg {
+        Message::Binary(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Message::Text(text) => Ok(Some(serde_json::from_str(&text)?)),
+        Message::Close(frame) => Err(WsClientError::ConnectionClosed(
+            frame.map(|frame| frame.reason.to_string()),
+        )),
+        _ => Ok(None),
+    }
 }
 
 impl Socket {
@@ -32,24 +52,14 @@ impl Socket {
     }
 
     pub async fn await_msg(&mut self) -> Result<ServerMessage, WsClientError> {
-        timeout(Duration::from_secs(10), async {
+        timeout(RESPONSE_TIMEOUT, async {
             while let Some(msg_result) = self.read.next().await {
                 let msg = msg_result?;
-                match msg {
-                    Message::Binary(bytes) => {
-                        return Ok(serde_json::from_slice(&bytes)?)
-                    }
-                    Message::Text(text) => {
-                        return Ok(serde_json::from_str(&text)?)
-                    }
-                    Message::Close(frame) => {
-                        println!("Closed with response: {:?}", frame);
-                        return Err(WsClientError::ConnectionClosed)
-                    }
-                    _ => {continue}
+                if let Some(parsed) = parse_frame(msg)? {
+                    return Ok(parsed);
                 }
             }
-            Err(WsClientError::ConnectionClosed)
+            Err(WsClientError::ConnectionClosed(None))
         })
         .await
         .map_err(|_| WsClientError::Timeout)?
@@ -69,11 +79,19 @@ impl SocketBuilder {
             api_key: api_key.into(),
             model: formatted_model,
             proxy: None,
+            system_instruction: None,
         }
     }
 
     pub fn with_proxy(mut self, proxy: Proxy) -> Self {
         self.proxy = Some(proxy);
+        self
+    }
+
+    pub fn with_system_instruction(mut self, text: impl Into<String>) -> Self {
+        self.system_instruction = Some(SystemInstruction {
+            parts: vec![Part { text: text.into() }],
+        });
         self
     }
 
@@ -113,107 +131,35 @@ impl SocketBuilder {
         let (ws_stream, _) = client_async_tls(&full_url, transport).await?;
         let (mut write, mut read) = ws_stream.split();
 
-        let mut instruction: Vec<Part> = Vec::new(); instruction.push(Part{text: "".to_string()});
-
         let payload = SetupMessage {
             setup: SetupConfig {
                 model: self.model.clone(),
                 generation_config: GenerationConfig {
-                    response_modalities: ["AUDIO".to_string()].to_vec()
+                    response_modalities: vec!["AUDIO".to_string()],
                 },
                 output_audio_transcription: EmptyObject {},
-                system_instruction: SystemInstruction {
-                    parts: instruction
-                },
-            }
+                system_instruction: self.system_instruction.clone(),
+            },
         };
 
         let json_text = serde_json::to_string(&payload)?;
         write.send(Message::Text(json_text.into())).await?;
 
-        timeout(Duration::from_secs(10), async {
+        timeout(RESPONSE_TIMEOUT, async {
             while let Some(message) = read.next().await {
                 let msg = message?;
-
-                match msg {
-                    Message::Binary(bytes) => {
-                        let parsed: ServerMessage = serde_json::from_slice(&bytes)?;
-                        return match parsed {
-                            ServerMessage::SetupComplete { .. } => {
-                                Ok(())
-                            }
-                            _ => {
-                                println!("{:#?}", parsed);
-                                Err(WsClientError::UnknowResponse)
-                            }
-                        }
-                    }
-                    _ => { continue }
+                if let Some(parsed) = parse_frame(msg)? {
+                    return match parsed {
+                        ServerMessage::SetupComplete { .. } => Ok(()),
+                        _ => Err(WsClientError::UnknownResponse),
+                    };
                 }
             }
-            
             Err(WsClientError::Handshake)
         })
-            .await
-            .map_err(|_| WsClientError::Timeout)??;
+        .await
+        .map_err(|_| WsClientError::Timeout)??;
 
-        Ok(Socket {
-            write,
-            read
-        })
+        Ok(Socket { write, read })
     }
 }
-
-// pub async fn connect_cycle(
-//     mut read: SplitStream<WebSocketStream<MaybeTlsStream<Either<Socks5Stream<TcpStream>, TcpStream>>>>
-// ) -> Result<(), WsClientError> {
-//
-//     while let Some(msg_result) = read.next().await {
-//         let msg = msg_result?;
-//
-//         match msg {
-//             Message::Binary(bytes) => {
-//                 let parsed: ServerMessage = serde_json::from_slice(&bytes)?;
-//
-//                 match parsed {
-//                     ServerMessage::SetupComplete { .. } => {
-//                         println!("Сессия успешно настроена!");
-//                     }
-//                     ServerMessage::ServerContent { server_content } => {
-//                         if let Some(trans) = server_content.output_transcription {
-//                             println!("Транскрипция: {}", trans.text);
-//                         }
-//
-//                         if let Some(turn) = server_content.model_turn {
-//                             for part in turn.parts {
-//                                 if let Some(audio) = part.inline_data {
-//                                     println!("Получен аудио-чанк ({} байт base64)", audio.data.len());
-//                                 }
-//                                 if let Some(text) = part.text {
-//                                     println!("Текст: {}", text);
-//                                 }
-//                             }
-//                         }
-//
-//                         if server_content.turn_complete == Some(true) {
-//                             println!("Модель закончила отвечать.");
-//                         }
-//                     }
-//                     ServerMessage::Unknown(raw) => {
-//                         println!("Другое сообщение от сервера: {}", raw);
-//                     }
-//                 }
-//             }
-//             Message::Text(text) => {
-//                 let parsed: ServerMessage = serde_json::from_str(&text)?;
-//                 println!("Текстовый фрейм: {:?}", parsed);
-//             }
-//             Message::Close(frame) => {
-//                 println!("Соединение закрыто сервером: {:?}", frame);
-//                 break;
-//             }
-//             _ => {}
-//         }
-//     }
-//     Ok(())
-// }
