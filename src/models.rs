@@ -1,7 +1,7 @@
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::Deserialize;
-use crate::payloads::EmptyObject;
+use crate::payloads::{EmptyObject, ToolCall};
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Deserialize, Debug, PartialEq)]
@@ -34,6 +34,14 @@ pub enum ServerMessage {
     VoiceActivity {
         #[serde(rename = "voiceActivity")]
         voice_activity: VoiceActivity,
+    },
+    ToolCall {
+        #[serde(rename = "toolCall")]
+        tool_call: ToolCall,
+    },
+    ToolCallCancellation {
+        #[serde(rename = "toolCallCancellation")]
+        tool_call_cancellation: ToolCallCancellation,
     },
     // 3. Запасной вариант для любых других неизвестных полей от сервера
     Unknown(serde_json::Value),
@@ -218,6 +226,13 @@ pub struct SessionResumptionUpdate {
     pub resumable: bool,
 }
 
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallCancellation {
+    #[serde(default)]
+    pub ids: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,8 +396,39 @@ mod tests {
     }
 
     #[test]
+    fn parses_tool_call() {
+        let msg: ServerMessage = serde_json::from_str(
+            r#"{"toolCall":{"functionCalls":[{"id":"call_1","name":"get_weather","args":{"city":"Москва"}}]}}"#,
+        )
+        .unwrap();
+        let ServerMessage::ToolCall { tool_call } = msg else {
+            panic!("expected ToolCall");
+        };
+        assert_eq!(tool_call.function_calls.len(), 1);
+        let call = &tool_call.function_calls[0];
+        assert_eq!(call.id, "call_1");
+        assert_eq!(call.name, "get_weather");
+        assert_eq!(call.args["city"], "Москва");
+    }
+
+    #[test]
+    fn parses_tool_call_cancellation() {
+        let msg: ServerMessage = serde_json::from_str(
+            r#"{"toolCallCancellation":{"ids":["call_1","call_2"]}}"#,
+        )
+        .unwrap();
+        let ServerMessage::ToolCallCancellation {
+            tool_call_cancellation,
+        } = msg
+        else {
+            panic!("expected ToolCallCancellation");
+        };
+        assert_eq!(tool_call_cancellation.ids, ["call_1", "call_2"]);
+    }
+
+    #[test]
     fn parses_unknown_message_as_fallback() {
-        for raw in [r#"{}"#, r#"{"toolCall":{"functionCalls":[]}}"#] {
+        for raw in [r#"{}"#, r#"{"notAMessage":{"x":1}}"#] {
             let msg: ServerMessage = serde_json::from_str(raw).unwrap();
             assert!(matches!(msg, ServerMessage::Unknown(_)));
         }

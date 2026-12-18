@@ -13,10 +13,11 @@ use crate::error::WsClientError;
 use crate::models::ServerMessage;
 use crate::payloads::{
     ActivityHandling, AudioTranscriptionConfig, AutomaticActivityDetection,
-    ClientContentMessage, ClientTurn, ContextWindowCompressionConfig, GenerationConfig, IMAGE_JPEG_MIME,
-    MediaResolution, Part, ProactivityConfig, RealtimeInputConfig, RealtimeInputMessage,
-    SessionResumptionConfig, SetupConfig, SetupMessage, SpeechConfig, SystemInstruction,
-    ThinkingConfig, TurnCoverage, VoiceConfig,
+    ClientContentMessage, ClientTurn, ContextWindowCompressionConfig, FunctionDeclaration,
+    FunctionResponse, GenerationConfig, IMAGE_JPEG_MIME, MediaResolution, Part, ProactivityConfig,
+    RealtimeInputConfig, RealtimeInputMessage, SessionResumptionConfig, SetupConfig, SetupMessage,
+    SpeechConfig, SystemInstruction, ThinkingConfig, Tool, ToolResponseMessage, TurnCoverage,
+    VoiceConfig,
 };
 use crate::proxy::Proxy;
 
@@ -38,6 +39,7 @@ pub struct SocketBuilder {
     realtime_input_config: Option<RealtimeInputConfig>,
     context_window_compression: Option<ContextWindowCompressionConfig>,
     proactivity: Option<ProactivityConfig>,
+    tools: Option<Vec<Tool>>,
     response_timeout: Duration,
 }
 
@@ -108,6 +110,14 @@ impl Socket {
 
     pub async fn send_history(&mut self, turns: Vec<ClientTurn>) -> Result<(), WsClientError> {
         self.send_client_content(turns, false).await
+    }
+
+    pub async fn send_tool_response(
+        &mut self,
+        function_responses: Vec<FunctionResponse>,
+    ) -> Result<(), WsClientError> {
+        self.send_json(&ToolResponseMessage::new(function_responses))
+            .await
     }
 
     pub async fn send_audio(&mut self, pcm: impl AsRef<[u8]>) -> Result<(), WsClientError> {
@@ -199,6 +209,7 @@ impl SocketBuilder {
             realtime_input_config: None,
             context_window_compression: None,
             proactivity: None,
+            tools: None,
             response_timeout: DEFAULT_TIMEOUT,
         }
     }
@@ -371,6 +382,19 @@ impl SocketBuilder {
         self
     }
 
+    pub fn with_tools(mut self, tools: Vec<Tool>) -> Self {
+        self.tools = Some(tools);
+        self
+    }
+
+    pub fn with_function_declarations(
+        mut self,
+        function_declarations: Vec<FunctionDeclaration>,
+    ) -> Self {
+        self.tools = Some(vec![Tool::new(function_declarations)]);
+        self
+    }
+
     pub fn with_response_timeout(mut self, duration: Duration) -> Self {
         self.response_timeout = duration;
         self
@@ -393,6 +417,7 @@ impl SocketBuilder {
                 realtime_input_config: self.realtime_input_config.clone(),
                 context_window_compression: self.context_window_compression.clone(),
                 proactivity: self.proactivity.clone(),
+                tools: self.tools.clone(),
             },
         }
     }
@@ -583,5 +608,23 @@ mod tests {
             json!({"slidingWindow": {"targetTokens": "1024"}, "triggerTokens": "2048"})
         );
         assert_eq!(setup["proactivity"], json!({"proactiveAudio": true}));
+    }
+
+    #[test]
+    fn setup_message_includes_function_declarations() {
+        let builder = SocketBuilder::new("key", "gemini-test").with_function_declarations(vec![
+            FunctionDeclaration::new("get_time", "Current time").blocking(),
+        ]);
+        let value = serde_json::to_value(builder.setup_message()).unwrap();
+        assert_eq!(
+            value["setup"]["tools"],
+            json!([{
+                "functionDeclarations": [{
+                    "name": "get_time",
+                    "description": "Current time",
+                    "behavior": "BLOCKING"
+                }]
+            }])
+        );
     }
 }

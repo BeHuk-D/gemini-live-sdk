@@ -31,6 +31,8 @@ pub struct SetupConfig {
     pub context_window_compression: Option<ContextWindowCompressionConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proactivity: Option<ProactivityConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<Tool>>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -272,6 +274,164 @@ pub struct Part {
     pub text: String,
 }
 
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Tool {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub function_declarations: Vec<FunctionDeclaration>,
+}
+
+impl Tool {
+    pub fn new(function_declarations: Vec<FunctionDeclaration>) -> Self {
+        Self {
+            function_declarations,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionDeclaration {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behavior: Option<FunctionBehavior>,
+}
+
+impl FunctionDeclaration {
+    pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            description: Some(description.into()),
+            parameters: None,
+            response: None,
+            behavior: None,
+        }
+    }
+
+    pub fn with_parameters(mut self, parameters: impl Into<serde_json::Value>) -> Self {
+        self.parameters = Some(parameters.into());
+        self
+    }
+
+    pub fn with_response(mut self, response: impl Into<serde_json::Value>) -> Self {
+        self.response = Some(response.into());
+        self
+    }
+
+    pub fn blocking(mut self) -> Self {
+        self.behavior = Some(FunctionBehavior::Blocking);
+        self
+    }
+
+    pub fn non_blocking(mut self) -> Self {
+        self.behavior = Some(FunctionBehavior::NonBlocking);
+        self
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FunctionBehavior {
+    Blocking,
+    NonBlocking,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCall {
+    #[serde(default)]
+    pub function_calls: Vec<FunctionCall>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionCall {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+}
+
+impl FunctionCall {
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        args: impl Into<serde_json::Value>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            args: args.into(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub name: String,
+    pub response: serde_json::Value,
+}
+
+impl FunctionResponse {
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        response: impl Into<serde_json::Value>,
+    ) -> Self {
+        let id = id.into();
+        Self {
+            id: (!id.is_empty()).then_some(id),
+            name: name.into(),
+            response: normalize_tool_response(response.into()),
+        }
+    }
+
+    pub fn from_call(call: &FunctionCall, response: impl Into<serde_json::Value>) -> Self {
+        Self::new(call.id.clone(), call.name.clone(), response)
+    }
+}
+
+fn normalize_tool_response(value: serde_json::Value) -> serde_json::Value {
+    if value.is_object() {
+        value
+    } else {
+        serde_json::json!({"result": value})
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolResponse {
+    #[serde(default)]
+    pub function_responses: Vec<FunctionResponse>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolResponseMessage {
+    pub tool_response: ToolResponse,
+}
+
+impl ToolResponseMessage {
+    pub fn new(function_responses: Vec<FunctionResponse>) -> Self {
+        Self {
+            tool_response: ToolResponse {
+                function_responses,
+            },
+        }
+    }
+}
+
 // КОМУНИКАЦИЯ
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -447,6 +607,7 @@ mod tests {
             realtime_input_config: None,
             context_window_compression: None,
             proactivity: None,
+            tools: None,
         }
     }
 
@@ -549,6 +710,78 @@ mod tests {
         assert!(value["setup"].get("sessionResumption").is_none());
         assert!(value["setup"].get("inputAudioTranscription").is_none());
         assert!(value["setup"].get("realtimeInputConfig").is_none());
+    }
+
+    #[test]
+    fn serializes_function_declarations_in_setup() {
+        let declaration = FunctionDeclaration::new("get_weather", "Weather for a city")
+            .with_parameters(json!({
+                "type": "OBJECT",
+                "properties": {
+                    "city": {"type": "STRING", "description": "City name"}
+                },
+                "required": ["city"]
+            }))
+            .with_response(json!({
+                "type": "OBJECT",
+                "properties": {"temp": {"type": "STRING"}}
+            }))
+            .non_blocking();
+        let builder = crate::socket::SocketBuilder::new("key", "models/test-live")
+            .with_function_declarations(vec![declaration]);
+        let value = serde_json::to_value(builder.setup_message()).unwrap();
+        assert_eq!(
+            value["setup"]["tools"],
+            json!([{
+                "functionDeclarations": [{
+                    "name": "get_weather",
+                    "description": "Weather for a city",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "city": {"type": "STRING", "description": "City name"}
+                        },
+                        "required": ["city"]
+                    },
+                    "response": {
+                        "type": "OBJECT",
+                        "properties": {"temp": {"type": "STRING"}}
+                    },
+                    "behavior": "NON_BLOCKING"
+                }]
+            }])
+        );
+    }
+
+    #[test]
+    fn serializes_tool_response() {
+        let response = FunctionResponse::from_call(
+            &FunctionCall::new("call_1", "get_time", json!({})),
+            "12:30",
+        );
+        let value = serde_json::to_value(ToolResponseMessage::new(vec![response])).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "toolResponse": {
+                    "functionResponses": [{
+                        "id": "call_1",
+                        "name": "get_time",
+                        "response": {"result": "12:30"}
+                    }]
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn keeps_object_tool_response_and_omits_empty_id() {
+        let response = FunctionResponse::new("", "ping", json!({"ok": true}));
+        let value = serde_json::to_value(response).unwrap();
+        assert_eq!(
+            value,
+            json!({"name": "ping", "response": {"ok": true}})
+        );
     }
 
     #[test]

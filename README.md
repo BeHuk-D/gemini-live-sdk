@@ -9,8 +9,9 @@ Features:
 
 - direct connections or SOCKS5 proxy (with or without authentication);
 - sending text, audio (PCM16 16 kHz) and video/JPEG frames;
-- receiving audio, text, transcriptions, usage metadata, VAD events and session resumption updates;
+- receiving audio, text, transcriptions, usage metadata, VAD events, tool calls and session resumption updates;
 - configuring model parameters: `generationConfig`, voice/language, thinking, media resolution, transcription, VAD, context window compression;
+- function calling: `tools` declarations in setup, receiving `toolCall`/`toolCallCancellation`, sending `toolResponse`;
 - protocol debug logging only when `debug` level is enabled.
 
 ## Requirements
@@ -23,6 +24,7 @@ Features:
 ```toml
 [dependencies]
 gemini-live-sdk = "0.1"
+serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -138,6 +140,8 @@ let mut socket = SocketBuilder::new(api_key, model)
 - `GoAway { go_away }`
 - `SessionResumptionUpdate { session_resumption_update }`
 - `VoiceActivity { voice_activity }`
+- `ToolCall { tool_call }` — `functionCalls` with `id`, `name`, `args`
+- `ToolCallCancellation { tool_call_cancellation }` — `ids` to cancel
 - `Unknown(serde_json::Value)` — anything not yet modeled
 
 Convenience helpers on `ServerContentData`:
@@ -234,6 +238,48 @@ Also available: `with_realtime_input_config(...)`, `with_automatic_activity_dete
 - `with_proactivity(ProactivityConfig)` — `proactiveAudio`, `proactiveVideo`.
 - `with_response_timeout(Duration)` — timeout for waiting for messages and handshake (10 seconds by default).
 
+### Function calling
+
+Declare tools in setup and answer `toolCall` messages with `send_tool_response`:
+
+```rust
+use gemini_live_sdk::payloads::{FunctionDeclaration, FunctionResponse};
+use gemini_live_sdk::models::ServerMessage;
+use serde_json::json;
+
+let mut socket = SocketBuilder::new(api_key, model)
+    .with_function_declarations(vec![
+        FunctionDeclaration::new("get_time", "Current local time")
+            .with_parameters(json!({
+                "type": "OBJECT",
+                "properties": {},
+                "required": []
+            }))
+            .blocking(),
+    ])
+    .connect()
+    .await?;
+
+loop {
+    if let ServerMessage::ToolCall { tool_call } = socket.recv().await? {
+        let responses = tool_call
+            .function_calls
+            .iter()
+            .map(|call| match call.name.as_str() {
+                "get_time" => FunctionResponse::from_call(call, json!({"time": "12:30"})),
+                _ => FunctionResponse::from_call(call, json!({"error": "unknown tool"})),
+            })
+            .collect();
+        socket.send_tool_response(responses).await?;
+    }
+}
+```
+
+- `FunctionDeclaration::new(name, description)` plus `with_parameters(...)`, `with_response(...)`, `blocking()` / `non_blocking()`.
+- `FunctionResponse::from_call(&call, response)` copies `id` and `name`; non-object response values are wrapped as `{"result": ...}`.
+- `FunctionCall.args` is a `serde_json::Value` matching your parameters schema.
+- `with_tools(Vec<Tool>)` is available when you need multiple `Tool` objects.
+
 ## Logging
 
 The library uses the `log` crate with target `gemini_live_sdk`. Logs are emitted at `debug` level:
@@ -322,6 +368,7 @@ cargo test -- --ignored
 
 - `ServerContent` may contain `modelTurn`, transcriptions, `turnComplete`, `interrupted` and `usageMetadata` at the same time.
 - Response audio usually arrives with `mimeType: "audio/pcm;rate=24000"`, input audio is `audio/pcm;rate=16000`.
-- Empty `{}` messages and not-yet-modeled events (e.g. `toolCall`) end up in `ServerMessage::Unknown`.
+- Empty `{}` messages and not-yet-modeled events end up in `ServerMessage::Unknown`.
+- Tool responses must match the server `functionCalls[].id`; `toolResponse.functionResponses[].response` is a JSON object.
 - For video combined with a text turn, enable `TurnCoverage::TurnIncludesAllInput`.
 - `usageMetadata` may arrive as a separate message or together with `serverContent`.

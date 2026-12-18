@@ -65,6 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ServerMessage::Unknown(raw) => {
                 log::debug!("other message: {raw}");
             }
+            ServerMessage::ToolCall { .. } | ServerMessage::ToolCallCancellation { .. } => {}
             ServerMessage::SetupComplete { .. } => {}
         }
     }
