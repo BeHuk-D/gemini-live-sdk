@@ -13,7 +13,7 @@ use crate::error::WsClientError;
 use crate::models::ServerMessage;
 use crate::payloads::{
     ActivityHandling, AudioTranscriptionConfig, AutomaticActivityDetection,
-    ClientContentMessage, ContextWindowCompressionConfig, GenerationConfig, IMAGE_JPEG_MIME,
+    ClientContentMessage, ClientTurn, ContextWindowCompressionConfig, GenerationConfig, IMAGE_JPEG_MIME,
     MediaResolution, Part, ProactivityConfig, RealtimeInputConfig, RealtimeInputMessage,
     SessionResumptionConfig, SetupConfig, SetupMessage, SpeechConfig, SystemInstruction,
     ThinkingConfig, TurnCoverage, VoiceConfig,
@@ -95,6 +95,19 @@ impl Socket {
 
     pub async fn send_turn(&mut self, text: impl Into<String>) -> Result<(), WsClientError> {
         self.send_json(&ClientContentMessage::text(text)).await
+    }
+
+    pub async fn send_client_content(
+        &mut self,
+        turns: Vec<ClientTurn>,
+        turn_complete: bool,
+    ) -> Result<(), WsClientError> {
+        self.send_json(&ClientContentMessage::turns(turns, turn_complete))
+            .await
+    }
+
+    pub async fn send_history(&mut self, turns: Vec<ClientTurn>) -> Result<(), WsClientError> {
+        self.send_client_content(turns, false).await
     }
 
     pub async fn send_audio(&mut self, pcm: impl AsRef<[u8]>) -> Result<(), WsClientError> {

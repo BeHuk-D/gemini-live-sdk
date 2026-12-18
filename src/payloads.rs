@@ -395,15 +395,32 @@ impl RealtimeInputMessage {
     }
 }
 
+impl ClientTurn {
+    pub fn user(text: impl Into<String>) -> Self {
+        Self {
+            role: "user".to_string(),
+            parts: vec![Part { text: text.into() }],
+        }
+    }
+
+    pub fn model(text: impl Into<String>) -> Self {
+        Self {
+            role: "model".to_string(),
+            parts: vec![Part { text: text.into() }],
+        }
+    }
+}
+
 impl ClientContentMessage {
     pub fn text(text: impl Into<String>) -> Self {
+        Self::turns(vec![ClientTurn::user(text)], true)
+    }
+
+    pub fn turns(turns: Vec<ClientTurn>, turn_complete: bool) -> Self {
         Self {
             client_content: ClientContent {
-                turns: vec![ClientTurn {
-                    role: "user".to_string(),
-                    parts: vec![Part { text: text.into() }],
-                }],
-                turn_complete: true,
+                turns,
+                turn_complete,
             },
         }
     }
@@ -493,6 +510,27 @@ mod tests {
                 "clientContent": {
                     "turns": [{"role": "user", "parts": [{"text": "Hello"}]}],
                     "turnComplete": true
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn serializes_client_content_history() {
+        let value = serde_json::to_value(ClientContentMessage::turns(
+            vec![ClientTurn::user("Hi"), ClientTurn::model("Hello")],
+            false,
+        ))
+        .unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "clientContent": {
+                    "turns": [
+                        {"role": "user", "parts": [{"text": "Hi"}]},
+                        {"role": "model", "parts": [{"text": "Hello"}]}
+                    ],
+                    "turnComplete": false
                 }
             })
         );
