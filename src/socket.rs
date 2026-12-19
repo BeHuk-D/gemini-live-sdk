@@ -395,14 +395,6 @@ impl SocketBuilder {
         self
     }
 
-    pub fn with_google_search(mut self) -> Self {
-        let tools = self.tools.get_or_insert_with(Vec::new);
-        if !tools.iter().any(|tool| tool.google_search.is_some()) {
-            tools.push(Tool::google_search());
-        }
-        self
-    }
-
     pub fn with_response_timeout(mut self, duration: Duration) -> Self {
         self.response_timeout = duration;
         self
@@ -634,36 +626,5 @@ mod tests {
                 }]
             }])
         );
-    }
-
-    #[test]
-    fn setup_message_includes_google_search() {
-        let builder = SocketBuilder::new("key", "gemini-test")
-            .with_function_declarations(vec![FunctionDeclaration::new(
-                "get_time",
-                "Current time",
-            )])
-            .with_google_search()
-            .with_google_search();
-        let value = serde_json::to_value(builder.setup_message()).unwrap();
-        assert_eq!(
-            value["setup"]["tools"],
-            json!([
-                {
-                    "functionDeclarations": [{
-                        "name": "get_time",
-                        "description": "Current time"
-                    }]
-                },
-                {"googleSearch": {}}
-            ])
-        );
-    }
-
-    #[test]
-    fn setup_message_with_only_google_search() {
-        let builder = SocketBuilder::new("key", "gemini-test").with_google_search();
-        let value = serde_json::to_value(builder.setup_message()).unwrap();
-        assert_eq!(value["setup"]["tools"], json!([{"googleSearch": {}}]));
     }
 }
