@@ -279,12 +279,22 @@ pub struct Part {
 pub struct Tool {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub function_declarations: Vec<FunctionDeclaration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google_search: Option<EmptyObject>,
 }
 
 impl Tool {
     pub fn new(function_declarations: Vec<FunctionDeclaration>) -> Self {
         Self {
             function_declarations,
+            google_search: None,
+        }
+    }
+
+    pub fn google_search() -> Self {
+        Self {
+            function_declarations: Vec::new(),
+            google_search: Some(EmptyObject {}),
         }
     }
 }

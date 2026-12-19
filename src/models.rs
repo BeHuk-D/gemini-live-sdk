@@ -58,6 +58,7 @@ pub struct ServerContentData {
     pub interim_input_transcription: Option<Transcription>,
     pub output_transcription: Option<Transcription>,
     pub interaction_status: Option<String>,
+    pub grounding_metadata: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, Debug, PartialEq)]
