@@ -237,6 +237,7 @@ Also available: `with_realtime_input_config(...)`, `with_automatic_activity_dete
 - `with_context_window_compression(ContextWindowCompressionConfig)` — `triggerTokens`, `slidingWindow.targetTokens`.
 - `with_proactivity(ProactivityConfig)` — `proactiveAudio`, `proactiveVideo`.
 - `with_response_timeout(Duration)` — timeout for waiting for messages and handshake (10 seconds by default).
+- `with_idle_keepalive(Duration)` — while `recv()`/`recv_timeout()` waits, automatically sends a 40-ms silent PCM16 frame (16 kHz mono) when no outgoing message has been sent for this duration, preventing Gemini from closing an idle session for client inactivity; zero disables keepalive.
 
 ### Function calling
 

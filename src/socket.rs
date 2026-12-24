@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use log::debug;
@@ -22,6 +22,7 @@ use crate::payloads::{
 use crate::proxy::Proxy;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+const KEEPALIVE_SILENCE_PCM: [u8; 1280] = [0; 1280];
 const LOG_PREVIEW_CHARS: usize = 512;
 
 type Transport = Either<Socks5Stream<TcpStream>, TcpStream>;
@@ -41,12 +42,15 @@ pub struct SocketBuilder {
     proactivity: Option<ProactivityConfig>,
     tools: Option<Vec<Tool>>,
     response_timeout: Duration,
+    idle_keepalive: Option<Duration>,
 }
 
 pub struct Socket {
     write: SplitSink<LiveWebSocket, Message>,
     read: SplitStream<LiveWebSocket>,
     timeout: Duration,
+    idle_keepalive: Option<Duration>,
+    last_sent: Instant,
 }
 
 fn log_frame(direction: &str, json: &str) {
@@ -88,7 +92,19 @@ impl Socket {
         let json_text = serde_json::to_string(payload)?;
         log_frame("->", &json_text);
         self.write.send(Message::Text(json_text.into())).await?;
+        self.last_sent = Instant::now();
         Ok(())
+    }
+
+    async fn send_keepalive_if_due(&mut self) -> Result<(), WsClientError> {
+        let Some(interval) = self.idle_keepalive else {
+            return Ok(());
+        };
+        if self.last_sent.elapsed() < interval {
+            return Ok(());
+        }
+        debug!(target: "gemini_live_sdk", "idle keepalive: sending silent audio");
+        self.send_audio(KEEPALIVE_SILENCE_PCM).await
     }
 
     pub async fn send_text(&mut self, text: impl Into<String>) -> Result<(), WsClientError> {
@@ -171,20 +187,32 @@ impl Socket {
         &mut self,
         duration: Duration,
     ) -> Result<ServerMessage, WsClientError> {
-        timeout(duration, async {
-            while let Some(msg_result) = self.read.next().await {
-                let msg = msg_result?;
-                if let Some(parsed) = parse_frame(msg)? {
-                    return Ok(parsed);
+        let deadline = Instant::now() + duration;
+        loop {
+            self.send_keepalive_if_due().await?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let wait = match self.idle_keepalive {
+                Some(interval) => remaining.min(interval.saturating_sub(self.last_sent.elapsed())),
+                None => remaining,
+            };
+            if wait.is_zero() {
+                if remaining.is_zero() {
+                    debug!(target: "gemini_live_sdk", "timeout after {duration:?}");
+                    return Err(WsClientError::Timeout);
                 }
+                continue;
             }
-            Err(WsClientError::ConnectionClosed(None))
-        })
-        .await
-        .map_err(|_| {
-            debug!(target: "gemini_live_sdk", "timeout after {duration:?}");
-            WsClientError::Timeout
-        })?
+            match timeout(wait, self.read.next()).await {
+                Ok(Some(msg_result)) => {
+                    let msg = msg_result?;
+                    if let Some(parsed) = parse_frame(msg)? {
+                        return Ok(parsed);
+                    }
+                }
+                Ok(None) => return Err(WsClientError::ConnectionClosed(None)),
+                Err(_) => {}
+            }
+        }
     }
 }
 
@@ -211,6 +239,7 @@ impl SocketBuilder {
             proactivity: None,
             tools: None,
             response_timeout: DEFAULT_TIMEOUT,
+            idle_keepalive: None,
         }
     }
 
@@ -400,6 +429,11 @@ impl SocketBuilder {
         self
     }
 
+    pub fn with_idle_keepalive(mut self, duration: Duration) -> Self {
+        self.idle_keepalive = (!duration.is_zero()).then_some(duration);
+        self
+    }
+
     pub fn setup_message(&self) -> SetupMessage {
         SetupMessage {
             setup: SetupConfig {
@@ -485,6 +519,8 @@ impl SocketBuilder {
             write,
             read,
             timeout: self.response_timeout,
+            idle_keepalive: self.idle_keepalive,
+            last_sent: Instant::now(),
         })
     }
 }
@@ -626,5 +662,42 @@ mod tests {
                 }]
             }])
         );
+    }
+
+    #[tokio::test]
+    async fn recv_timeout_sends_idle_keepalive() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let mut messages = Vec::new();
+            while let Some(Ok(msg)) = ws.next().await {
+                if let Message::Text(text) = msg {
+                    messages.push(serde_json::from_str::<serde_json::Value>(&text).unwrap());
+                }
+            }
+            messages
+        });
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let (ws_stream, _) = client_async_tls(&format!("ws://{addr}"), Either::Right(stream))
+            .await
+            .unwrap();
+        let (write, read) = ws_stream.split();
+        let mut socket = Socket {
+            write,
+            read,
+            timeout: Duration::from_millis(120),
+            idle_keepalive: Some(Duration::from_millis(30)),
+            last_sent: Instant::now(),
+        };
+        let result = socket.recv_timeout(Duration::from_millis(120)).await;
+        assert!(matches!(result, Err(WsClientError::Timeout)));
+        drop(socket);
+        let messages = server.await.unwrap();
+        let expected =
+            serde_json::to_value(RealtimeInputMessage::audio_bytes(KEEPALIVE_SILENCE_PCM)).unwrap();
+        assert!(!messages.is_empty());
+        assert!(messages.iter().all(|message| message == &expected));
     }
 }
